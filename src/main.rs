@@ -462,7 +462,17 @@ fn SheetApp(
     let character_id = RwSignal::new(character_id);
     let save_status = RwSignal::new(String::new());
     let saving = RwSignal::new(false);
-    let tab = RwSignal::new(0usize);
+    let is_master = session.user.id == cloud::MASTER_UID;
+    let initial_master_mode = if is_master {
+        web_sys::window()
+            .and_then(|window| window.local_storage().ok().flatten())
+            .and_then(|storage| storage.get_item("samsara-interface-mode").ok().flatten())
+            .map(|mode| mode != "player")
+            .unwrap_or(true)
+    } else {
+        false
+    };
+    let tab = RwSignal::new(if initial_master_mode { 3usize } else { 0usize });
     let resource_editing = RwSignal::new(false);
     let skill_name = RwSignal::new(String::new());
     let skill_description = RwSignal::new(String::new());
@@ -478,7 +488,6 @@ fn SheetApp(
     let crop_y = RwSignal::new(0.0f64);
     let selected_theme = RwSignal::new(load_color_theme(&character_id.get()));
     let theme_picker_open = RwSignal::new(false);
-    let is_master = session.get_untracked().user.id == cloud::MASTER_UID;
     let viewing_as_master = RwSignal::new(false);
     let master_characters = RwSignal::new(Vec::<(cloud::CloudCharacter, Option<String>)>::new());
     let master_temperature = RwSignal::new(20i32);
@@ -486,9 +495,11 @@ fn SheetApp(
     let master_advancing_time = RwSignal::new(false);
     let master_saving = RwSignal::new(false);
     let master_survival_saving = RwSignal::new(false);
+    let master_roster_polling = RwSignal::new(false);
+    let master_roster_revision = RwSignal::new(0u64);
     let master_error = RwSignal::new(String::new());
     let master_delete_pending = RwSignal::new(String::new());
-    let master_mode = RwSignal::new(false);
+    let master_mode = RwSignal::new(initial_master_mode);
     let combat_setup_open = RwSignal::new(false);
     let combat_selected = RwSignal::new(Vec::<String>::new());
     let combat_state = RwSignal::new(None::<cloud::CombatState>);
@@ -528,6 +539,14 @@ fn SheetApp(
     }
 
     Effect::new(move |_| save_sheet(&sheet.get()));
+    Effect::new(move |_| {
+        if is_master {
+            let mode = if master_mode.get() { "master" } else { "player" };
+            if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+                let _ = storage.set_item("samsara-interface-mode", mode);
+            }
+        }
+    });
 
     let load_combat_cards = move || {
         combat_cards_loading.set(true);
@@ -587,6 +606,7 @@ fn SheetApp(
     };
 
     let load_master_roster = move || {
+        master_roster_revision.update(|revision| *revision = revision.wrapping_add(1));
         master_loading.set(true);
         master_error.set(String::new());
         let current_session = session.get();
@@ -653,6 +673,10 @@ fn SheetApp(
         });
     };
 
+    if initial_master_mode {
+        load_master_roster();
+    }
+
     let update_roster_survival = move |id: String, field: &'static str, value: String| {
         // Evita duas gravações concorrentes com versões diferentes da mesma ficha.
         if master_survival_saving.get_untracked()
@@ -675,6 +699,7 @@ fn SheetApp(
         // Atualiza a tela imediatamente para que o botão Salvar nunca leia
         // o valor antigo enquanto a requisição ao Supabase ainda está em andamento.
         roster[index].0 = target;
+        master_roster_revision.update(|revision| *revision = revision.wrapping_add(1));
         master_characters.set(roster);
         master_survival_saving.set(true);
         master_error.set(String::new());
@@ -710,7 +735,9 @@ fn SheetApp(
             }
             (character, portrait)
         }).collect::<Vec<_>>();
+        master_roster_revision.update(|revision| *revision = revision.wrapping_add(1));
         master_characters.set(targets.clone());
+        master_survival_saving.set(true);
         let auth_session = session.get_untracked();
         spawn_local(async move {
             for (character, _) in targets {
@@ -722,10 +749,12 @@ fn SheetApp(
                     character.sheet_data.clone(),
                 ).await {
                     master_error.set(format!("Não foi possível atualizar a temperatura de todas as fichas: {}", error));
+                    master_survival_saving.set(false);
                     return;
                 }
             }
             master_error.set(String::new());
+            master_survival_saving.set(false);
         });
     };
 
@@ -786,6 +815,7 @@ fn SheetApp(
         master_error.set(String::new());
         let auth_session = session.get_untracked();
         let roster_signal = master_characters;
+        let roster_revision_signal = master_roster_revision;
         let advancing_signal = master_advancing_time;
         let error_signal = master_error;
 
@@ -828,6 +858,7 @@ fn SheetApp(
                                 entry.0 = updated;
                             }
                         });
+                        roster_revision_signal.update(|revision| *revision = revision.wrapping_add(1));
                     }
                     Err(error) => {
                         error_signal.set(format!(
@@ -886,9 +917,62 @@ fn SheetApp(
     let poll_key = turn_popup_key.clone();
     let poll_tab = tab.clone();
     let poll_conditions = conditions_library.clone();
+    let poll_master_characters = master_characters.clone();
+    let poll_master_roster_polling = master_roster_polling.clone();
+    let poll_master_roster_revision = master_roster_revision.clone();
+    let poll_master_loading = master_loading.clone();
+    let poll_master_saving = master_saving.clone();
+    let poll_master_advancing = master_advancing_time.clone();
+    let poll_master_survival_saving = master_survival_saving.clone();
     let poll_is_master = is_master;
     let poll_callback = Closure::wrap(Box::new(move || {
         if poll_is_master {
+            // Mantém os cartões do Painel do Mestre sincronizados com as fichas
+            // que os jogadores estão usando em outros dispositivos.
+            if poll_master_mode.get_untracked()
+                && poll_tab.get_untracked() == 3
+                && !poll_master_loading.get_untracked()
+                && !poll_master_saving.get_untracked()
+                && !poll_master_advancing.get_untracked()
+                && !poll_master_survival_saving.get_untracked()
+                && !poll_master_roster_polling.get_untracked()
+            {
+                poll_master_roster_polling.set(true);
+                let current_session = poll_session.get_untracked();
+                let roster_signal = poll_master_characters.clone();
+                let polling_signal = poll_master_roster_polling.clone();
+                let revision_signal = poll_master_roster_revision.clone();
+                let busy_loading = poll_master_loading.clone();
+                let busy_saving = poll_master_saving.clone();
+                let busy_advancing = poll_master_advancing.clone();
+                let busy_survival = poll_master_survival_saving.clone();
+                let started_revision = revision_signal.get_untracked();
+
+                spawn_local(async move {
+                    if let Ok(latest_characters) = cloud::list_all_characters(&current_session).await {
+                        let can_apply = revision_signal.get_untracked() == started_revision
+                            && !busy_loading.get_untracked()
+                            && !busy_saving.get_untracked()
+                            && !busy_advancing.get_untracked()
+                            && !busy_survival.get_untracked();
+
+                        if can_apply {
+                            roster_signal.update(|current| {
+                                for (character, _) in current.iter_mut() {
+                                    if let Some(latest) = latest_characters.iter()
+                                        .find(|item| item.id == character.id)
+                                    {
+                                        character.name = latest.name.clone();
+                                        character.sheet_data = latest.sheet_data.clone();
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    polling_signal.set(false);
+                });
+            }
+
             if poll_master_mode.get_untracked() && poll_tab.get_untracked() == 4 {
                 let current_session = poll_session.get_untracked();
                 let library_signal = poll_conditions.clone();
@@ -1661,6 +1745,7 @@ fn SheetApp(
                                                         match cloud::delete_character_as_master(&auth_session, &target).await {
                                                             Ok(()) => {
                                                                 master_characters.update(|items| items.retain(|(item, _)| item.id != target.id));
+                                                                master_roster_revision.update(|revision| *revision = revision.wrapping_add(1));
                                                                 master_delete_pending.set(String::new());
                                                             }
                                                             Err(error) => master_error.set(error),
