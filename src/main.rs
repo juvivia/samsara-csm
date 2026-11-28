@@ -485,6 +485,7 @@ fn SheetApp(
     let master_loading = RwSignal::new(false);
     let master_advancing_time = RwSignal::new(false);
     let master_saving = RwSignal::new(false);
+    let master_survival_saving = RwSignal::new(false);
     let master_error = RwSignal::new(String::new());
     let master_delete_pending = RwSignal::new(String::new());
     let master_mode = RwSignal::new(false);
@@ -653,28 +654,51 @@ fn SheetApp(
     };
 
     let update_roster_survival = move |id: String, field: &'static str, value: String| {
-        let Some((mut target, _)) = master_characters.get_untracked().into_iter()
-            .find(|(character, _)| character.id == id) else { return; };
+        // Evita duas gravações concorrentes com versões diferentes da mesma ficha.
+        if master_survival_saving.get_untracked()
+            || master_advancing_time.get_untracked()
+            || master_saving.get_untracked()
+        {
+            return;
+        }
+
+        let mut roster = master_characters.get_untracked();
+        let Some(index) = roster.iter().position(|(character, _)| character.id == id) else { return; };
+        let previous_value = roster[index].0.sheet_data.get(field).cloned();
+        let mut target = roster[index].0.clone();
         target.sheet_data[field] = serde_json::Value::String(value);
-        let auth_session = session.get_untracked();
         let target_id = target.id.clone();
         let target_name = target.name.clone();
         let target_portrait = target.portrait_path.clone();
         let data = target.sheet_data.clone();
+
+        // Atualiza a tela imediatamente para que o botão Salvar nunca leia
+        // o valor antigo enquanto a requisição ao Supabase ainda está em andamento.
+        roster[index].0 = target;
+        master_characters.set(roster);
+        master_survival_saving.set(true);
+        master_error.set(String::new());
+
+        let auth_session = session.get_untracked();
         spawn_local(async move {
-            match cloud::update_character_as_master(
+            let result = cloud::update_character_as_master(
                 &auth_session, &target_id, &target_name, target_portrait.as_deref(), data
-            ).await {
-                Ok(()) => {
-                    master_characters.update(|items| {
-                        if let Some(entry) = items.iter_mut().find(|(item, _)| item.id == target_id) {
-                            entry.0 = target;
-                        }
-                    });
-                    master_error.set(String::new());
+            ).await;
+
+            match result {
+                Ok(()) => master_error.set(String::new()),
+                Err(error) => {
+                    if let Some(previous_value) = previous_value {
+                        master_characters.update(|items| {
+                            if let Some(entry) = items.iter_mut().find(|(item, _)| item.id == target_id) {
+                                entry.0.sheet_data[field] = previous_value;
+                            }
+                        });
+                    }
+                    master_error.set(format!("Não foi possível salvar o estado de sobrevivência: {}", error));
                 }
-                Err(error) => master_error.set(format!("Não foi possível salvar o estado de sobrevivência: {}", error)),
             }
+            master_survival_saving.set(false);
         });
     };
 
@@ -706,7 +730,9 @@ fn SheetApp(
     };
 
     let save_master_roster = move || {
-        if master_saving.get_untracked() || master_loading.get_untracked() || master_advancing_time.get_untracked() {
+        if master_saving.get_untracked() || master_loading.get_untracked()
+            || master_advancing_time.get_untracked() || master_survival_saving.get_untracked()
+        {
             return;
         }
         let targets = master_characters.get_untracked();
@@ -745,7 +771,9 @@ fn SheetApp(
     };
 
     let advance_survival_day = move || {
-        if master_advancing_time.get_untracked() || master_loading.get_untracked() {
+        if master_advancing_time.get_untracked() || master_loading.get_untracked()
+            || master_survival_saving.get_untracked() || master_saving.get_untracked()
+        {
             return;
         }
         let targets = master_characters.get_untracked();
@@ -1497,7 +1525,7 @@ fn SheetApp(
                                 <button
                                     type="button"
                                     class="resource-edit master-save-button"
-                                    disabled=move || master_saving.get() || master_loading.get() || master_advancing_time.get()
+                                    disabled=move || master_saving.get() || master_loading.get() || master_advancing_time.get() || master_survival_saving.get()
                                     on:click=move |_| save_master_roster()
                                 >
                                     {move || if master_saving.get() { "Salvando..." } else { "Salvar" }}
@@ -1507,7 +1535,7 @@ fn SheetApp(
                                     class="master-advance-time"
                                 aria-label="Passar um dia"
                                 title="Passar um dia — avançar fome e sede"
-                                disabled=move || master_advancing_time.get() || master_loading.get()
+                                disabled=move || master_advancing_time.get() || master_loading.get() || master_saving.get() || master_survival_saving.get()
                                 on:click=move |_| advance_survival_day()
                             >
                                 <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1581,6 +1609,7 @@ fn SheetApp(
                                                     "Fome"
                                                     <select
                                                         prop:value=hunger_value
+                                                        disabled=move || master_survival_saving.get() || master_advancing_time.get() || master_saving.get() || master_loading.get()
                                                         on:change=move |ev| update_roster_survival(hunger_card_id.clone(), "hunger_state", event_target_value(&ev))
                                                     >
                                                         <option value="Cheio">"Cheio"</option>
@@ -1593,6 +1622,7 @@ fn SheetApp(
                                                     "Sede"
                                                     <select
                                                         prop:value=thirst_value
+                                                        disabled=move || master_survival_saving.get() || master_advancing_time.get() || master_saving.get() || master_loading.get()
                                                         on:change=move |ev| update_roster_survival(thirst_card_id.clone(), "thirst_state", event_target_value(&ev))
                                                     >
                                                         <option value="Hidratado">"Hidratado"</option>
