@@ -851,6 +851,7 @@ fn SheetApp(
     // Os jogadores consultam o estado compartilhado periodicamente para receber o aviso.
     let poll_session = session.clone();
     let poll_character_id = character_id.clone();
+    let poll_sheet = sheet.clone();
     let poll_master_mode = master_mode.clone();
     let poll_viewing_as_master = viewing_as_master.clone();
     let poll_popup = turn_popup_open.clone();
@@ -890,6 +891,33 @@ fn SheetApp(
         }
         let current_session = poll_session.get_untracked();
         let current_character_id = poll_character_id.get_untracked();
+
+        // As mudanças de sobrevivência feitas pelo Mestre também precisam chegar
+        // às fichas que já estão abertas nos dispositivos dos jogadores.
+        // Atualizamos somente estes campos, que são somente leitura para o jogador,
+        // preservando quaisquer outras alterações locais ainda não salvas.
+        let sheet_session = current_session.clone();
+        let sheet_character_id = current_character_id.clone();
+        let sheet_signal = poll_sheet.clone();
+        spawn_local(async move {
+            if let Ok(Some(latest_character)) = cloud::load_character(&sheet_session).await {
+                if latest_character.id == sheet_character_id {
+                    if let Ok(remote_sheet) = serde_json::from_value::<Sheet>(latest_character.sheet_data) {
+                        sheet_signal.update(|current_sheet| {
+                            if current_sheet.hunger_state != remote_sheet.hunger_state
+                                || current_sheet.thirst_state != remote_sheet.thirst_state
+                                || current_sheet.temperature != remote_sheet.temperature
+                            {
+                                current_sheet.hunger_state = remote_sheet.hunger_state.clone();
+                                current_sheet.thirst_state = remote_sheet.thirst_state.clone();
+                                current_sheet.temperature = remote_sheet.temperature;
+                            }
+                        });
+                    }
+                }
+            }
+        });
+
         let popup = poll_popup.clone();
         let popup_key = poll_key.clone();
         spawn_local(async move {
