@@ -726,20 +726,22 @@ fn SheetApp(
                 if let Some(object) = character.sheet_data.as_object_mut() {
                     let hunger = object.get("hunger_state")
                         .and_then(serde_json::Value::as_str)
-                        .unwrap_or("Normal");
+                        .unwrap_or("Normal")
+                        .to_string();
                     let thirst = object.get("thirst_state")
                         .and_then(serde_json::Value::as_str)
-                        .unwrap_or("Normal");
+                        .unwrap_or("Normal")
+                        .to_string();
                     object.insert(
                         "hunger_state".into(),
                         serde_json::Value::String(next_survival_stage(
-                            hunger, &["Cheio", "Normal", "Fome", "Desnutrição"]
+                            &hunger, &["Cheio", "Normal", "Fome", "Desnutrição"]
                         )),
                     );
                     object.insert(
                         "thirst_state".into(),
                         serde_json::Value::String(next_survival_stage(
-                            thirst, &["Hidratado", "Normal", "Sede", "Desidratado"]
+                            &thirst, &["Hidratado", "Normal", "Sede", "Desidratado"]
                         )),
                     );
                 }
