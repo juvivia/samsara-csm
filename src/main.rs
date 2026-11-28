@@ -484,6 +484,7 @@ fn SheetApp(
     let master_temperature = RwSignal::new(20i32);
     let master_loading = RwSignal::new(false);
     let master_advancing_time = RwSignal::new(false);
+    let master_saving = RwSignal::new(false);
     let master_error = RwSignal::new(String::new());
     let master_delete_pending = RwSignal::new(String::new());
     let master_mode = RwSignal::new(false);
@@ -701,6 +702,45 @@ fn SheetApp(
                 }
             }
             master_error.set(String::new());
+        });
+    };
+
+    let save_master_roster = move || {
+        if master_saving.get_untracked() || master_loading.get_untracked() || master_advancing_time.get_untracked() {
+            return;
+        }
+        let targets = master_characters.get_untracked();
+        if targets.is_empty() {
+            master_error.set("Nenhuma ficha de jogador foi encontrada.".to_string());
+            return;
+        }
+
+        master_saving.set(true);
+        master_error.set(String::new());
+        let auth_session = session.get_untracked();
+        let saving_signal = master_saving;
+        let error_signal = master_error;
+
+        spawn_local(async move {
+            let total = targets.len();
+            for (character, _) in targets {
+                if let Err(error) = cloud::update_character_as_master(
+                    &auth_session,
+                    &character.id,
+                    &character.name,
+                    character.portrait_path.as_deref(),
+                    character.sheet_data.clone(),
+                ).await {
+                    error_signal.set(format!(
+                        "Não foi possível salvar todas as fichas. Erro na ficha de {}: {}",
+                        character.name, error
+                    ));
+                    saving_signal.set(false);
+                    return;
+                }
+            }
+            error_signal.set(format!("{} ficha(s) salva(s) na nuvem.", total));
+            saving_signal.set(false);
         });
     };
 
@@ -1425,9 +1465,18 @@ fn SheetApp(
                     <section class="master-dashboard">
                         <div class="master-dashboard-heading">
                             <h2>"Painel do Mestre"</h2>
-                            <button
-                                type="button"
-                                class="master-advance-time"
+                            <div class="master-dashboard-actions">
+                                <button
+                                    type="button"
+                                    class="resource-edit master-save-button"
+                                    disabled=move || master_saving.get() || master_loading.get() || master_advancing_time.get()
+                                    on:click=move |_| save_master_roster()
+                                >
+                                    {move || if master_saving.get() { "Salvando..." } else { "Salvar" }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="master-advance-time"
                                 aria-label="Passar um dia"
                                 title="Passar um dia — avançar fome e sede"
                                 disabled=move || master_advancing_time.get() || master_loading.get()
@@ -1437,7 +1486,8 @@ fn SheetApp(
                                     <path d="M7 3h10M7 21h10M8 3c0 4 2 5 4 7-2 2-4 3-4 7M16 3c0 4-2 5-4 7 2 2 4 3 4 7"/>
                                     <path d="M10 14h4"/>
                                 </svg>
-                            </button>
+                                </button>
+                            </div>
                         </div>
                         <section class="master-global-temperature">
                             <div class="master-global-temperature-heading">
@@ -2680,7 +2730,7 @@ fn SheetApp(
                             });
                         }
                     >
-                        {move || if saving.get() { "Salvando..." } else { "Salvar ficha" }}
+                        {move || if saving.get() { "Salvando..." } else { "Salvar" }}
                     </button>
                     </Show>
 
