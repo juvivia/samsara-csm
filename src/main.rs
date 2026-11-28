@@ -87,6 +87,13 @@ fn effective_temperature(sheet: &Sheet) -> i32 {
 }
 fn default_survival_state() -> String { "Normal".into() }
 
+fn next_survival_stage(current: &str, stages: &[&str]) -> String {
+    match stages.iter().position(|stage| *stage == current) {
+        Some(index) => stages.get((index + 1).min(stages.len() - 1)).unwrap_or(&current).to_string(),
+        None => current.to_string(),
+    }
+}
+
 
 fn handle_portrait_change(
     ev: web_sys::Event,
@@ -476,6 +483,7 @@ fn SheetApp(
     let master_characters = RwSignal::new(Vec::<(cloud::CloudCharacter, Option<String>)>::new());
     let master_temperature = RwSignal::new(20i32);
     let master_loading = RwSignal::new(false);
+    let master_advancing_time = RwSignal::new(false);
     let master_error = RwSignal::new(String::new());
     let master_delete_pending = RwSignal::new(String::new());
     let master_mode = RwSignal::new(false);
@@ -693,6 +701,76 @@ fn SheetApp(
                 }
             }
             master_error.set(String::new());
+        });
+    };
+
+    let advance_survival_day = move || {
+        if master_advancing_time.get_untracked() || master_loading.get_untracked() {
+            return;
+        }
+        let targets = master_characters.get_untracked();
+        if targets.is_empty() {
+            master_error.set("Nenhuma ficha de jogador foi encontrada.".to_string());
+            return;
+        }
+
+        master_advancing_time.set(true);
+        master_error.set(String::new());
+        let auth_session = session.get_untracked();
+        let roster_signal = master_characters;
+        let advancing_signal = master_advancing_time;
+        let error_signal = master_error;
+
+        spawn_local(async move {
+            for (mut character, _) in targets {
+                if let Some(object) = character.sheet_data.as_object_mut() {
+                    let hunger = object.get("hunger_state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("Normal");
+                    let thirst = object.get("thirst_state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("Normal");
+                    object.insert(
+                        "hunger_state".into(),
+                        serde_json::Value::String(next_survival_stage(
+                            hunger, &["Cheio", "Normal", "Fome", "Desnutrição"]
+                        )),
+                    );
+                    object.insert(
+                        "thirst_state".into(),
+                        serde_json::Value::String(next_survival_stage(
+                            thirst, &["Hidratado", "Normal", "Sede", "Desidratado"]
+                        )),
+                    );
+                }
+
+                match cloud::update_character_as_master(
+                    &auth_session,
+                    &character.id,
+                    &character.name,
+                    character.portrait_path.as_deref(),
+                    character.sheet_data.clone(),
+                ).await {
+                    Ok(()) => {
+                        let updated = character.clone();
+                        roster_signal.update(|items| {
+                            if let Some(entry) = items.iter_mut().find(|(item, _)| item.id == updated.id) {
+                                entry.0 = updated;
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        error_signal.set(format!(
+                            "O tempo avançou parcialmente. Não foi possível salvar a ficha de {}: {}",
+                            character.name, error
+                        ));
+                        advancing_signal.set(false);
+                        return;
+                    }
+                }
+            }
+            error_signal.set("Um dia se passou: fome e sede avançaram para todos os jogadores.".to_string());
+            advancing_signal.set(false);
         });
     };
 
@@ -1343,7 +1421,22 @@ fn SheetApp(
             <section class="content">
                 <Show when=move || tab.get() == 3 && master_mode.get() && is_master>
                     <section class="master-dashboard">
-                        <h2>"Painel do Mestre"</h2>
+                        <div class="master-dashboard-heading">
+                            <h2>"Painel do Mestre"</h2>
+                            <button
+                                type="button"
+                                class="master-advance-time"
+                                aria-label="Passar um dia"
+                                title="Passar um dia — avançar fome e sede"
+                                disabled=move || master_advancing_time.get() || master_loading.get()
+                                on:click=move |_| advance_survival_day()
+                            >
+                                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M7 3h10M7 21h10M8 3c0 4 2 5 4 7-2 2-4 3-4 7M16 3c0 4-2 5-4 7 2 2 4 3 4 7"/>
+                                    <path d="M10 14h4"/>
+                                </svg>
+                            </button>
+                        </div>
                         <section class="master-global-temperature">
                             <div class="master-global-temperature-heading">
                                 <label for="master-temperature-slider">"Temperatura do ambiente"</label>
