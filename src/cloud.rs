@@ -215,6 +215,7 @@ pub async fn list_all_characters(
     let response = Request::get(&url)
         .header("apikey", SUPABASE_KEY)
         .header("Authorization", &format!("Bearer {}", session.access_token))
+        .header("Cache-Control", "no-cache")
         .send().await.map_err(|e| e.to_string())?;
 
     if !response.ok() {
