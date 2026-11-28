@@ -236,16 +236,14 @@ pub async fn update_character_as_master(
         return Err("Acesso restrito à conta Mestre.".into());
     }
     let body = serde_json::json!({
-        "name": name,
-        "sheet_data": sheet_data,
-        "portrait_path": portrait_path
+        "sheet_data": sheet_data
     });
-    let url = format!("{}/rest/v1/characters?id=eq.{}", SUPABASE_URL, character_id);
+    let url = format!("{}/rest/v1/characters?id=eq.{}&select=id,sheet_data", SUPABASE_URL, character_id);
     let response = Request::patch(&url)
         .header("apikey", SUPABASE_KEY)
         .header("Authorization", &format!("Bearer {}", session.access_token))
         .header("Content-Type", "application/json")
-        .header("Prefer", "return=minimal")
+        .header("Prefer", "return=representation")
         .json(&body).map_err(|e| e.to_string())?
         .send().await.map_err(|e| e.to_string())?;
     if !response.ok() {
@@ -253,6 +251,15 @@ pub async fn update_character_as_master(
         let body = response.text().await.unwrap_or_default();
         return Err(format!("Erro ao atualizar ficha como Mestre ({}): {}", status, body));
     }
+    let updated: Vec<Value> = response.json().await
+        .map_err(|e| format!("Não foi possível confirmar a gravação no Supabase: {}", e))?;
+    if updated.is_empty() {
+        return Err("O Supabase não atualizou nenhuma ficha. Verifique as permissões de Mestre (RLS) na tabela characters.".into());
+    }
+    if updated[0].get("sheet_data") != Some(&sheet_data) {
+        return Err("O Supabase não confirmou os novos estados de fome e sede.".into());
+    }
+    let _ = (name, portrait_path);
     Ok(())
 }
 
