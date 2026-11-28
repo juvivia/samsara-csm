@@ -1523,6 +1523,15 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     gap: 12px;
 }
 .master-dashboard-heading h2 { margin: 0; }
+.master-dashboard-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.master-save-button:disabled {
+    opacity: .5;
+    cursor: wait;
+}
 .master-advance-time {
     flex: 0 0 36px;
     width: 36px;
