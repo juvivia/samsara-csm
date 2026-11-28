@@ -462,7 +462,7 @@ fn SheetApp(
     let character_id = RwSignal::new(character_id);
     let save_status = RwSignal::new(String::new());
     let saving = RwSignal::new(false);
-    let is_master = session.user.id == cloud::MASTER_UID;
+    let is_master = session.get_untracked().user.id == cloud::MASTER_UID;
     let initial_master_mode = if is_master {
         web_sys::window()
             .and_then(|window| window.local_storage().ok().flatten())
@@ -962,8 +962,10 @@ fn SheetApp(
                                     if let Some(latest) = latest_characters.iter()
                                         .find(|item| item.id == character.id)
                                     {
-                                        character.name = latest.name.clone();
-                                        character.sheet_data = latest.sheet_data.clone();
+                                        if character.name != latest.name || character.sheet_data != latest.sheet_data {
+                                            character.name = latest.name.clone();
+                                            character.sheet_data = latest.sheet_data.clone();
+                                        }
                                     }
                                 }
                             });
