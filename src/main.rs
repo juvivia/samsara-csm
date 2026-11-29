@@ -329,6 +329,12 @@ fn default_conditions() -> Vec<ConditionEntry> {
         ConditionEntry { name: "Fadiga (fome)".into(), description: "Quando estiver com \"fome\" terá -1 de FIS e se chegar a \"Desnutrição\" aumenta para -2 de FIS.".into() },
         ConditionEntry { name: "Hipotermia".into(), description: "A 10 °C: tem desvantagem em qualquer teste de FIS e HAB. A 0 °C: se não conseguir se esquentar em 1d4 rodadas (ou em 3 ações fora de combate), sofre 3d6 de dano por rodada; alternativamente, o dano pode ser aplicado a cada 2 horas.".into() },
         ConditionEntry { name: "Hipertermia".into(), description: "A 35 °C: tem desvantagem em qualquer teste de INT e DOM. A 40 °C: em combate, seu movimento é reduzido à metade; fora de combate, não consegue andar mais de 20 metros por hora.".into() },
+        ConditionEntry { name: "Abalado".into(), description: "O personagem sofre -1d6 em testes de DOM ou INT, se ficar abalado novamente, fica apavorado.".into() },
+        ConditionEntry { name: "Apavorado".into(), description: "O personagem sofre -2d6 em testes de DOM ou INT, e deve fugir da fonte do medo da maneira mais eficiente possível.".into() },
+        ConditionEntry { name: "Agarrado".into(), description: "O personagem fica imóvel e sofre -1d6 em testes de ataque e só pode atacar com armas leves, se outra pessoa tentar acertar o alvo que está agarrando, pode ser que acerte a pessoa errada. (DT aumenta para acertar, se errar acerta a vítima)".into() },
+        ConditionEntry { name: "Machucado".into(), description: "O personagem tem menos da metade de seus pontos de vida totais.".into() },
+        ConditionEntry { name: "Morrendo".into(), description: "Quando um personagem chega a 0 PV, o mestre rolará 1d20 a cada rodada, o resultado irá retirar da vida atual, e caso esse valor ultrapasse o dobro da vida total, o personagem morre. O player pode fazer um teste de Resistir com DT alta para acabar com o sangramento, mas ainda ficará inconsciente. Se o personagem entrar em Morrendo mais de uma vez na mesma cena, aumenta +1d20 no sangramento. Outra pessoa pode ajudar a encerrar o sangramento fazendo testes de Medicina.".into() },
+        ConditionEntry { name: "Inconsciente".into(), description: "O personagem fica imóvel, e não pode realizar ações, até ser socorrido por alguém.".into() },
     ]
 }
 
