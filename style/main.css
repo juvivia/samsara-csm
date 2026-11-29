@@ -1576,3 +1576,60 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     background: var(--theme-c-859098);
     border-radius: 8px;
 }
+
+
+/* Layout da aba Inventário: grade à esquerda, anotações à direita,
+   editor centralizado abaixo das duas colunas. */
+.notes-inventory-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 28px;
+    row-gap: 0;
+    align-items: start;
+}
+.notes-inventory-layout > .inventory-section {
+    display: contents;
+}
+.notes-inventory-layout .inventory-main {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+    margin-top: 0;
+}
+.notes-inventory-layout > .notes-panel {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+}
+.notes-inventory-layout .inventory-main > .section-heading h2,
+.notes-inventory-layout > .notes-panel h2 {
+    margin-top: 0;
+}
+.notes-inventory-layout .inventory-editor {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: min(680px, 100%);
+    justify-self: center;
+    box-sizing: border-box;
+}
+@media (max-width: 700px) {
+    .notes-inventory-layout {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0;
+    }
+    .notes-inventory-layout .inventory-main {
+        grid-column: 1;
+        grid-row: 1;
+    }
+    .notes-inventory-layout .inventory-editor {
+        grid-column: 1;
+        grid-row: 2;
+        width: 100%;
+    }
+    .notes-inventory-layout > .notes-panel {
+        grid-column: 1;
+        grid-row: 3;
+        margin-top: 28px;
+    }
+}
