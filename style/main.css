@@ -1578,28 +1578,35 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
 }
 
 
-/* Layout da aba Inventário: grade à esquerda, anotações à direita,
-   editor centralizado abaixo das duas colunas. */
+/* Layout da aba Inventário: duas colunas com largura distribuída
+   e editor em uma linha própria, centralizada abaixo. */
 .notes-inventory-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    column-gap: 28px;
-    row-gap: 0;
-    align-items: start;
+    display: flex;
+    flex-flow: row wrap;
+    align-items: flex-start;
+    gap: 0 28px;
+    width: 100%;
+    min-width: 0;
 }
 .notes-inventory-layout > .inventory-section {
     display: contents;
 }
 .notes-inventory-layout .inventory-main {
-    grid-column: 1;
-    grid-row: 1;
+    order: 1;
+    flex: 1 1 calc(50% - 14px);
+    width: calc(50% - 14px);
     min-width: 0;
     margin-top: 0;
 }
 .notes-inventory-layout > .notes-panel {
-    grid-column: 2;
-    grid-row: 1;
+    order: 2;
+    flex: 1 1 calc(50% - 14px);
+    width: calc(50% - 14px);
+    min-width: 0;
+}
+.notes-inventory-layout > .notes-panel textarea.notes {
+    display: block;
+    width: 100%;
     min-width: 0;
 }
 .notes-inventory-layout .inventory-main > .section-heading h2,
@@ -1607,29 +1614,35 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     margin-top: 0;
 }
 .notes-inventory-layout .inventory-editor {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    width: min(680px, 100%);
-    justify-self: center;
+    order: 3;
+    flex: 0 1 680px;
+    width: 100%;
+    max-width: 680px;
+    margin: 24px auto 0;
     box-sizing: border-box;
 }
 @media (max-width: 700px) {
     .notes-inventory-layout {
-        grid-template-columns: minmax(0, 1fr);
-        row-gap: 0;
+        flex-direction: column;
+        flex-wrap: nowrap;
+        gap: 0;
     }
     .notes-inventory-layout .inventory-main {
-        grid-column: 1;
-        grid-row: 1;
-    }
-    .notes-inventory-layout .inventory-editor {
-        grid-column: 1;
-        grid-row: 2;
+        order: 1;
+        flex: 0 0 auto;
         width: 100%;
     }
+    .notes-inventory-layout .inventory-editor {
+        order: 2;
+        flex: 0 0 auto;
+        width: 100%;
+        max-width: none;
+        margin: 24px 0 0;
+    }
     .notes-inventory-layout > .notes-panel {
-        grid-column: 1;
-        grid-row: 3;
+        order: 3;
+        flex: 0 0 auto;
+        width: 100%;
         margin-top: 28px;
     }
 }
