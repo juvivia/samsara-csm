@@ -1556,3 +1556,23 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     cursor: wait;
 }
 .master-advance-time svg { display: block; }
+
+/* Glossário de condições: área compacta e pesquisável. */
+.conditions-search {
+    margin-bottom: 10px;
+}
+.conditions-list {
+    max-height: 360px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--theme-c-59656d) transparent;
+}
+.conditions-list::-webkit-scrollbar {
+    width: 6px;
+}
+.conditions-list::-webkit-scrollbar-thumb {
+    background: var(--theme-c-59656d);
+    border-radius: 8px;
+}
