@@ -1859,12 +1859,13 @@ fn SheetApp(
                                 <small>{move || format!("Rodada {}", combat_state.get().map(|state| state.round).unwrap_or(1))}</small>
                             </div>
                             <h3>"Ordem de ação"</h3>
-                            <p class="hint">"Arraste os personagens para reorganizar a ordem. A alteração é sincronizada com os jogadores."</p>
+                            <p class="hint">"Arraste os personagens para reorganizar a ordem ou dê dois cliques em um jogador para dar a vez a ele imediatamente. A alteração é sincronizada com os jogadores."</p>
                             <ol class="turn-order-list">
                                 {move || combat_state.get().map(|state| { let current_index = state.current_index; state.turn_order.into_iter().enumerate().map(|(index, participant)| {
                                     let id = participant.character_id.clone();
                                     let drag_id = id.clone();
                                     let drop_id = id.clone();
+                                    let manual_turn_id = id.clone();
                                     let expand_id = id.clone();
                                     let expand_label_id = id.clone();
                                     let show_details_id = id.clone();
@@ -1906,7 +1907,27 @@ fn SheetApp(
                                                 }
                                             }
                                         >
-                                            <div class="turn-player-row">
+                                            <div
+                                                class="turn-player-row"
+                                                title="Dê dois cliques para dar a vez a este jogador"
+                                                on:dblclick=move |_| {
+                                                    if let Some(mut next) = combat_state.get_untracked() {
+                                                        if let Some(selected_index) = next.turn_order.iter()
+                                                            .position(|player| player.character_id == manual_turn_id)
+                                                        {
+                                                            if next.current_index != selected_index {
+                                                                next.current_index = selected_index;
+                                                                persist_combat_state(
+                                                                    session.get(),
+                                                                    next,
+                                                                    combat_state.clone(),
+                                                                    combat_error.clone(),
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            >
                                                 <span class="turn-drag-handle">"⠿"</span>
                                                 <span class="turn-position">{index + 1}</span>
                                                 <span class="turn-player-name">{participant.name.clone()}</span>
@@ -1920,7 +1941,9 @@ fn SheetApp(
                                                         } else {
                                                             expanded_turn_player.set(expand_id.clone());
                                                         }
-                                                    }>
+                                                    }
+                                                    on:dblclick=|ev: web_sys::MouseEvent| ev.stop_propagation()
+                                                >
                                                     {move || if expanded_turn_player.get() == expand_label_id { "⌄" } else { "›" }}
                                                 </button>
                                             </div>
