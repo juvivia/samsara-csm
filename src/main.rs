@@ -1589,7 +1589,7 @@ fn SheetApp(
                 <Show when=move || !master_mode.get()>
                     <button class:active=move || tab.get() == 0 on:click=move |_| tab.set(0)>"Personagem"</button>
                     <button class:active=move || tab.get() == 1 on:click=move |_| tab.set(1)>"Habilidades"</button>
-                    <button class:active=move || tab.get() == 2 on:click=move |_| tab.set(2)>"Anotações"</button>
+                    <button class:active=move || tab.get() == 2 on:click=move |_| tab.set(2)>"Inventário"</button>
                 </Show>
                 <Show when=move || master_mode.get()>
                     <button class:active=move || tab.get() == 3 on:click=move |_| { tab.set(3); load_master_roster(); }>"Mestre"</button>
