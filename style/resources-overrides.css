@@ -42,54 +42,6 @@
         text-align: center !important;
     }
 
-    /* Each column is a single independent block. The inventory no longer
-       spans the notes rows, so its height cannot create gaps on the left. */
-    .content:has(.notes-panel) {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-        align-items: start;
-        column-gap: 28px;
-    }
-
-    .content:has(.notes-panel) > .notes-panel {
-        grid-column: 1;
-        min-width: 0;
-        align-self: start;
-    }
-
-    .notes-panel h2 {
-        margin: 0 0 12px;
-    }
-
-    .notes-panel > .hint {
-        margin: 0 0 8px;
-    }
-
-    .notes-panel > .notes {
-        display: block;
-        width: 100%;
-        min-height: 360px;
-        margin: 0;
-    }
-
-    /* Keep the inventory in the right column, but let its editor
-       occupy a centered full-width row below Notes and Inventory. */
-    .content:has(.notes-panel) > .inventory-section {
-        display: contents;
-    }
-
-    .inventory-main {
-        grid-column: 2;
-        min-width: 0;
-    }
-
-    .inventory-section > .inventory-editor,
-    .inventory-section > .hint {
-        grid-column: 1 / -1;
-        width: min(100%, 480px);
-        justify-self: center;
-        margin-top: 24px;
-    }
 }
 
 
