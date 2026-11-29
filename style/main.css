@@ -1567,12 +1567,12 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     overscroll-behavior: contain;
     padding-right: 4px;
     scrollbar-width: thin;
-    scrollbar-color: var(--theme-c-59656d) transparent;
+    scrollbar-color: var(--theme-c-859098) transparent;
 }
 .conditions-list::-webkit-scrollbar {
     width: 6px;
 }
 .conditions-list::-webkit-scrollbar-thumb {
-    background: var(--theme-c-59656d);
+    background: var(--theme-c-859098);
     border-radius: 8px;
 }
