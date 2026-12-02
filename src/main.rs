@@ -33,6 +33,8 @@ struct Sheet {
     notes: String,
     #[serde(default)]
     portrait_path: Option<String>,
+    #[serde(default)]
+    critical_portrait_path: Option<String>,
     #[serde(default = "inventory::default_inventory_width")]
     pub(crate) inventory_width: u8,
     #[serde(default = "inventory::default_inventory_height")]
@@ -70,6 +72,7 @@ impl Default for Sheet {
             capacity: 3,
             notes: String::new(),
             portrait_path: None,
+            critical_portrait_path: None,
             inventory_width: 6,
             inventory_height: 6,
             inventory_items: Vec::new(),
@@ -97,10 +100,13 @@ fn next_survival_stage(current: &str, stages: &[&str]) -> String {
 
 fn handle_portrait_change(
     ev: web_sys::Event,
+    is_critical: bool,
     crop_source: RwSignal<Option<String>>,
     crop_zoom: RwSignal<f64>,
     crop_x: RwSignal<f64>,
     crop_y: RwSignal<f64>,
+    crop_target_critical: RwSignal<bool>,
+    portrait_manager_open: RwSignal<bool>,
     save_status: RwSignal<String>,
 ) {
     let input = ev.target().and_then(|target| target.dyn_into::<web_sys::HtmlInputElement>().ok());
@@ -123,6 +129,8 @@ fn handle_portrait_change(
             crop_zoom.set(1.0);
             crop_x.set(0.0);
             crop_y.set(0.0);
+            crop_target_critical.set(is_critical);
+            portrait_manager_open.set(false);
             save_status.set("Ajuste o enquadramento e confirme o recorte.".to_string());
         }
         Err(_) => save_status.set("Não foi possível abrir a imagem selecionada.".to_string()),
@@ -139,9 +147,12 @@ fn confirm_portrait_crop(
     sheet: RwSignal<Sheet>,
     save_status: RwSignal<String>,
     portrait_url: RwSignal<Option<String>>,
+    critical_portrait_url: RwSignal<Option<String>>,
     portrait_uploading: RwSignal<bool>,
     portrait_load_retry: RwSignal<bool>,
+    critical_portrait_load_retry: RwSignal<bool>,
     crop_source: RwSignal<Option<String>>,
+    is_critical: bool,
 ) {
     let image = match web_sys::HtmlImageElement::new() {
         Ok(image) => image,
@@ -215,17 +226,35 @@ fn confirm_portrait_crop(
                 let sheet = sheet.clone();
                 let save_status = save_status.clone();
                 let portrait_url = portrait_url.clone();
+                let critical_portrait_url = critical_portrait_url.clone();
                 let portrait_uploading = portrait_uploading.clone();
+                let portrait_load_retry = portrait_load_retry.clone();
+                let critical_portrait_load_retry = critical_portrait_load_retry.clone();
                 let crop_source = crop_source.clone();
                 spawn_local(async move {
-                    match cloud::upload_portrait(
-                        &session, &character_id, &bytes, "image/png", "png"
-                    ).await {
+                    let upload = if is_critical {
+                        cloud::upload_critical_portrait(
+                            &session, &character_id, &bytes, "image/png", "png"
+                        ).await
+                    } else {
+                        cloud::upload_portrait(
+                            &session, &character_id, &bytes, "image/png", "png"
+                        ).await
+                    };
+
+                    match upload {
                         Ok((path, url)) => {
-                            sheet.update(|s| s.portrait_path = Some(path));
-                            portrait_load_retry.set(false);
-                            portrait_url.set(Some(url));
-                            save_status.set("Retrato recortado e enviado. Clique em Salvar ficha para confirmar.".to_string());
+                            if is_critical {
+                                sheet.update(|s| s.critical_portrait_path = Some(path));
+                                critical_portrait_load_retry.set(false);
+                                critical_portrait_url.set(Some(url));
+                                save_status.set("Portrait crítico enviado. Clique em Salvar ficha para confirmar.".to_string());
+                            } else {
+                                sheet.update(|s| s.portrait_path = Some(path));
+                                portrait_load_retry.set(false);
+                                portrait_url.set(Some(url));
+                                save_status.set("Retrato normal enviado. Clique em Salvar ficha para confirmar.".to_string());
+                            }
                             crop_source.set(None);
                         }
                         Err(error) => save_status.set(format!("Erro ao enviar imagem: {}", error)),
@@ -459,9 +488,11 @@ fn SheetApp(
     on_logout: Callback<()>,
 ) -> impl IntoView {
     let initial_portrait_path = initial_sheet.portrait_path.clone();
+    let initial_critical_portrait_path = initial_sheet.critical_portrait_path.clone();
     let own_sheet = StoredValue::new(initial_sheet.clone());
     let own_character_id = StoredValue::new(character_id.clone());
     let own_portrait_path = StoredValue::new(initial_portrait_path.clone());
+    let own_critical_portrait_path = StoredValue::new(initial_critical_portrait_path.clone());
     let sheet = RwSignal::new(initial_sheet);
     // Handles Copy evitam que closures internas do view! movam dados não-Copy.
     let session = RwSignal::new(session);
@@ -487,8 +518,12 @@ fn SheetApp(
     let expanded_skill_folders = RwSignal::new(Vec::<String>::new());
     let editing_skills = RwSignal::new(Vec::<String>::new());
     let portrait_url = RwSignal::new(None::<String>);
+    let critical_portrait_url = RwSignal::new(None::<String>);
     let portrait_load_retry = RwSignal::new(false);
+    let critical_portrait_load_retry = RwSignal::new(false);
     let portrait_uploading = RwSignal::new(false);
+    let portrait_manager_open = RwSignal::new(false);
+    let crop_target_critical = RwSignal::new(false);
     let crop_source = RwSignal::new(None::<String>);
     let crop_zoom = RwSignal::new(1.0f64);
     let crop_x = RwSignal::new(0.0f64);
@@ -541,6 +576,15 @@ fn SheetApp(
             match cloud::portrait_signed_url(&current_session, &path).await {
                 Ok(url) => portrait_url.set(Some(url)),
                 Err(error) => save_status.set(format!("Não foi possível carregar o retrato: {}", error)),
+            }
+        });
+    }
+    if let Some(path) = own_critical_portrait_path.clone().get_value() {
+        let current_session = session.get();
+        spawn_local(async move {
+            match cloud::portrait_signed_url(&current_session, &path).await {
+                Ok(url) => critical_portrait_url.set(Some(url)),
+                Err(error) => save_status.set(format!("Não foi possível carregar o portrait crítico: {}", error)),
             }
         });
     }
@@ -647,7 +691,16 @@ fn SheetApp(
                                 master_error.set(format!("A ficha Aniez foi carregada, mas não foi possível remover a condição antiga: {}", error));
                             }
                         }
-                        let portrait = match character.portrait_path.as_deref() {
+                        let character_pv = character.sheet_data.get("pv")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(0);
+                        let portrait_path = if character_pv > 0 {
+                            character.portrait_path.as_deref()
+                        } else {
+                            character.sheet_data.get("critical_portrait_path")
+                                .and_then(serde_json::Value::as_str)
+                        };
+                        let portrait = match portrait_path {
                             Some(path) => cloud::portrait_signed_url(&current_session, path).await.ok(),
                             None => None,
                         };
@@ -887,11 +940,20 @@ fn SheetApp(
             sheet.set(own_sheet.clone().get_value());
             character_id.set(own_character_id.clone().get_value());
             portrait_url.set(None);
+            critical_portrait_url.set(None);
             if let Some(path) = own_portrait_path.get_value() {
                 let current_session = session.get();
                 spawn_local(async move {
                     if let Ok(url) = cloud::portrait_signed_url(&current_session, &path).await {
                         portrait_url.set(Some(url));
+                    }
+                });
+            }
+            if let Some(path) = own_critical_portrait_path.get_value() {
+                let current_session = session.get();
+                spawn_local(async move {
+                    if let Ok(url) = cloud::portrait_signed_url(&current_session, &path).await {
+                        critical_portrait_url.set(Some(url));
                     }
                 });
             }
@@ -1691,7 +1753,7 @@ fn SheetApp(
                                             {if let Some(url) = portrait {
                                                 view! { <img src=url alt="Retrato do personagem"/> }.into_any()
                                             } else {
-                                                view! { <span>"Sem retrato"</span> }.into_any()
+                                                view! { <span>{if pv > 0 { "Sem retrato" } else { "Sem portrait crítico" }}</span> }.into_any()
                                             }}
                                         </div>
                                         <div class="master-character-info">
@@ -1729,18 +1791,32 @@ fn SheetApp(
                                         <div class="master-character-actions">
                                             <button type="button" on:click=move |_| {
                                                 let current = selected.clone();
-                                                let loaded = serde_json::from_value::<Sheet>(current.sheet_data.clone()).unwrap_or_default();
+                                                let mut loaded = serde_json::from_value::<Sheet>(current.sheet_data.clone()).unwrap_or_default();
+                                                let normal_path = loaded.portrait_path.clone().or(current.portrait_path.clone());
+                                                let critical_path = loaded.critical_portrait_path.clone();
+                                                if loaded.portrait_path.is_none() {
+                                                    loaded.portrait_path = normal_path.clone();
+                                                }
                                                 sheet.set(loaded);
                                                 character_id.set(current.id.clone());
                                                 portrait_url.set(None);
+                                                critical_portrait_url.set(None);
                                                 viewing_as_master.set(true);
                                                 master_mode.set(false);
                                                 tab.set(0);
-                                                if let Some(path) = current.portrait_path.clone() {
+                                                if let Some(path) = normal_path {
                                                     let auth_session = session.get();
                                                     spawn_local(async move {
                                                         if let Ok(url) = cloud::portrait_signed_url(&auth_session, &path).await {
                                                             portrait_url.set(Some(url));
+                                                        }
+                                                    });
+                                                }
+                                                if let Some(path) = critical_path {
+                                                    let auth_session = session.get();
+                                                    spawn_local(async move {
+                                                        if let Ok(url) = cloud::portrait_signed_url(&auth_session, &path).await {
+                                                            critical_portrait_url.set(Some(url));
                                                         }
                                                     });
                                                 }
@@ -2272,37 +2348,74 @@ fn SheetApp(
                 <Show when=move || tab.get() == 0 && !master_mode.get()>
                     <div class="character-profile-layout">
                         <div class="portrait-card">
-                            <label
+                            <button
+                                type="button"
                                 class="portrait-upload"
                                 class:uploading=move || portrait_uploading.get()
-                                title="Adicionar ou trocar retrato"
+                                disabled=move || portrait_uploading.get() || viewing_as_master.get()
+                                title="Gerenciar retratos"
+                                aria-label="Gerenciar retrato normal e portrait crítico"
+                                on:click=move |_| portrait_manager_open.set(true)
                             >
-                                <Show when=move || portrait_url.get().is_some() fallback=|| view! {
-                                    <div class="portrait-placeholder"><span>"Sem imagem"</span></div>
-                                }>
-                                    <img class="character-portrait"
-                                        src=move || portrait_url.get().unwrap_or_default()
-                                        alt="Retrato do personagem"
-                                        on:error=move |_| {
-                                            if !portrait_load_retry.get_untracked() {
-                                                portrait_load_retry.set(true);
-                                                if let Some(path) = sheet.get_untracked().portrait_path {
-                                                    let current_session = session.get_untracked();
-                                                    spawn_local(async move {
-                                                        match cloud::portrait_signed_url(&current_session, &path).await {
-                                                            Ok(url) => portrait_url.set(Some(url)),
-                                                            Err(error) => save_status.set(format!("Não foi possível carregar o retrato do Supabase: {}", error)),
+                                {move || {
+                                    let is_critical = sheet.get().pv <= 0;
+                                    let current_url = if is_critical {
+                                        critical_portrait_url.get()
+                                    } else {
+                                        portrait_url.get()
+                                    };
+                                    match current_url {
+                                        Some(url) => view! {
+                                            <img
+                                                class="character-portrait"
+                                                src=url
+                                                alt=if is_critical { "Portrait crítico" } else { "Retrato normal" }
+                                                on:error=move |_| {
+                                                    let retry_signal = if is_critical {
+                                                        critical_portrait_load_retry
+                                                    } else {
+                                                        portrait_load_retry
+                                                    };
+                                                    if !retry_signal.get_untracked() {
+                                                        retry_signal.set(true);
+                                                        let path = if is_critical {
+                                                            sheet.get_untracked().critical_portrait_path
+                                                        } else {
+                                                            sheet.get_untracked().portrait_path
+                                                        };
+                                                        if let Some(path) = path {
+                                                            let current_session = session.get_untracked();
+                                                            let target_url = if is_critical {
+                                                                critical_portrait_url
+                                                            } else {
+                                                                portrait_url
+                                                            };
+                                                            spawn_local(async move {
+                                                                match cloud::portrait_signed_url(&current_session, &path).await {
+                                                                    Ok(url) => target_url.set(Some(url)),
+                                                                    Err(error) => save_status.set(format!("Não foi possível carregar o retrato: {}", error)),
+                                                                }
+                                                            });
+                                                        } else {
+                                                            save_status.set(if is_critical {
+                                                                "O portrait crítico ainda não foi configurado.".to_string()
+                                                            } else {
+                                                                "O endereço do retrato não está salvo na ficha. Tente selecionar a imagem novamente.".to_string()
+                                                            });
                                                         }
-                                                    });
-                                                } else {
-                                                    save_status.set("O endereço do retrato não está salvo na ficha. Tente selecionar a imagem novamente.".to_string());
+                                                    } else {
+                                                        save_status.set("Não foi possível carregar o retrato do Supabase. Verifique o bucket 'portraits' e as permissões de leitura.".to_string());
+                                                    }
                                                 }
-                                            } else {
-                                                save_status.set("O retrato foi encontrado, mas o navegador não conseguiu carregar a imagem. Verifique o bucket 'portraits' e as permissões de leitura no Supabase.".to_string());
-                                            }
-                                        }
-                                    />
-                                </Show>
+                                            />
+                                        }.into_any(),
+                                        None => view! {
+                                            <div class="portrait-placeholder">
+                                                <span>{if is_critical { "Portrait crítico não configurado" } else { "Sem imagem" }}</span>
+                                            </div>
+                                        }.into_any(),
+                                    }
+                                }}
                                 <span class="portrait-upload-icon" aria-hidden="true">
                                     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                         <path d="M4 7h3l1.5-2h7L17 7h3v12H4z"/>
@@ -2310,23 +2423,7 @@ fn SheetApp(
                                         <path d="M18 3v4M16 5h4"/>
                                     </svg>
                                 </span>
-                                <input
-                                    class="portrait-file-input"
-                                    type="file"
-                                    accept="image/jpeg,image/png,image/webp"
-                                    disabled=move || portrait_uploading.get() || viewing_as_master.get()
-                                    on:change=move |ev| {
-                                        handle_portrait_change(
-                                            ev,
-                                            crop_source.clone(),
-                                            crop_zoom.clone(),
-                                            crop_x.clone(),
-                                            crop_y.clone(),
-                                            save_status.clone(),
-                                        );
-                                    }
-                                />
-                            </label>
+                            </button>
                         </div>
                         <Show when=move || crop_source.get().is_some()>
                             <div class="portrait-crop-backdrop">
@@ -2386,8 +2483,9 @@ fn SheetApp(
                                                         url, crop_zoom.get(), crop_x.get(), crop_y.get(),
                                                         session.get(), character_id.get(), sheet.clone(),
                                                         save_status.clone(), portrait_url.clone(),
-                                                        portrait_uploading.clone(), portrait_load_retry.clone(),
-                                                        crop_source.clone()
+                                                        critical_portrait_url.clone(), portrait_uploading.clone(),
+                                                        portrait_load_retry.clone(), critical_portrait_load_retry.clone(),
+                                                        crop_source.clone(), crop_target_critical.get()
                                                     );
                                                 }
                                             }
@@ -2455,6 +2553,97 @@ fn SheetApp(
                             </label>
                         </div>
                     </div>
+
+                    <Show when=move || portrait_manager_open.get() && !viewing_as_master.get()>
+                        <div
+                            class="portrait-manager-backdrop"
+                            role="presentation"
+                            on:click=move |_| portrait_manager_open.set(false)
+                        >
+                            <section
+                                class="portrait-manager-dialog"
+                                role="dialog"
+                                aria-modal="true"
+                                aria-label="Gerenciar retratos"
+                                on:click=|ev: web_sys::MouseEvent| ev.stop_propagation()
+                            >
+                                <div class="portrait-manager-heading">
+                                    <div>
+                                        <h2>"Retratos do personagem"</h2>
+                                        <p>"Escolha qual retrato deseja adicionar ou trocar."</p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        class="portrait-manager-close"
+                                        aria-label="Fechar"
+                                        on:click=move |_| portrait_manager_open.set(false)
+                                    >"×"</button>
+                                </div>
+                                <div class="portrait-manager-options">
+                                    <label class="portrait-option">
+                                        <span class="portrait-option-title">"Normal"</span>
+                                        <div class="portrait-option-preview">
+                                            <Show when=move || portrait_url.get().is_some() fallback=|| view! {
+                                                <div class="portrait-option-empty">"Sem retrato normal"</div>
+                                            }>
+                                                <img src=move || portrait_url.get().unwrap_or_default() alt="Retrato normal"/>
+                                            </Show>
+                                        </div>
+                                        <span class="portrait-option-action">"Selecionar / trocar"</span>
+                                        <input
+                                            class="portrait-file-input"
+                                            type="file"
+                                            accept="image/jpeg,image/png,image/webp"
+                                            disabled=move || portrait_uploading.get() || viewing_as_master.get()
+                                            on:change=move |ev| {
+                                                handle_portrait_change(
+                                                    ev, false, crop_source.clone(), crop_zoom.clone(),
+                                                    crop_x.clone(), crop_y.clone(), crop_target_critical.clone(),
+                                                    portrait_manager_open.clone(), save_status.clone()
+                                                );
+                                            }
+                                        />
+                                    </label>
+                                    <label class="portrait-option">
+                                        <span class="portrait-option-title">"Portrait crítico"</span>
+                                        <div class="portrait-option-preview">
+                                            <Show when=move || critical_portrait_url.get().is_some() fallback=|| view! {
+                                                <div class="portrait-option-empty">"Ainda não definido"</div>
+                                            }>
+                                                <img src=move || critical_portrait_url.get().unwrap_or_default() alt="Portrait crítico"/>
+                                            </Show>
+                                        </div>
+                                        <span class="portrait-option-action">"Selecionar / trocar"</span>
+                                        <input
+                                            class="portrait-file-input"
+                                            type="file"
+                                            accept="image/jpeg,image/png,image/webp"
+                                            disabled=move || portrait_uploading.get() || viewing_as_master.get()
+                                            on:change=move |ev| {
+                                                handle_portrait_change(
+                                                    ev, true, crop_source.clone(), crop_zoom.clone(),
+                                                    crop_x.clone(), crop_y.clone(), crop_target_critical.clone(),
+                                                    portrait_manager_open.clone(), save_status.clone()
+                                                );
+                                            }
+                                        />
+                                    </label>
+                                </div>
+                                <p class="portrait-manager-status">
+                                    {move || if sheet.get().pv > 0 {
+                                        "Com PV acima de 0, o retrato normal será exibido."
+                                    } else {
+                                        "Com PV igual ou abaixo de 0, o portrait crítico será exibido."
+                                    }}
+                                </p>
+                                <button
+                                    type="button"
+                                    class="portrait-manager-done"
+                                    on:click=move |_| portrait_manager_open.set(false)
+                                >"Fechar"</button>
+                            </section>
+                        </div>
+                    </Show>
 
                     <h2>"Recursos"</h2>
                     <div class="resource-grid">
