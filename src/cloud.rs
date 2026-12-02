@@ -436,7 +436,28 @@ pub async fn upload_portrait(
     content_type: &str,
     extension: &str,
 ) -> Result<(String, String), String> {
-    let path = format!("{}/{}/portrait.{}", character_id, session.user.id, extension);
+    upload_portrait_named(session, character_id, bytes, content_type, extension, "portrait").await
+}
+
+pub async fn upload_critical_portrait(
+    session: &AuthSession,
+    character_id: &str,
+    bytes: &[u8],
+    content_type: &str,
+    extension: &str,
+) -> Result<(String, String), String> {
+    upload_portrait_named(session, character_id, bytes, content_type, extension, "portrait_critical").await
+}
+
+async fn upload_portrait_named(
+    session: &AuthSession,
+    character_id: &str,
+    bytes: &[u8],
+    content_type: &str,
+    extension: &str,
+    file_name: &str,
+) -> Result<(String, String), String> {
+    let path = format!("{}/{}/{}.{}", character_id, session.user.id, file_name, extension);
     let url = format!("{}/storage/v1/object/{}/{}", SUPABASE_URL, PORTRAIT_BUCKET, path);
     let body: wasm_bindgen::JsValue = Uint8Array::from(bytes).into();
 
@@ -460,7 +481,6 @@ pub async fn upload_portrait(
     let signed_url = portrait_signed_url(session, &path).await?;
     Ok((path, signed_url))
 }
-
 pub async fn portrait_signed_url(
     session: &AuthSession,
     path: &str,
