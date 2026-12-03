@@ -3040,6 +3040,7 @@ fn SheetApp(
 
             <footer class="account-footer">
                 <div class="account-footer-actions">
+                    <div class="account-footer-left">
                     <Show when=move || tab.get() == 0 && !resource_editing.get()>
                         <button
                             type="button"
@@ -3058,7 +3059,9 @@ fn SheetApp(
                             "Editar atributos"
                         </button>
                     </Show>
+                    </div>
 
+                    <div class="account-footer-right">
                     <Show when=move || master_mode.get() && is_master && (tab.get() == 5 || tab.get() == 6)>
                         <button type="button" class="resource-edit" disabled=move || combat_cards_saving.get()
                             on:click=move |_| save_master_workspace()>
@@ -3118,6 +3121,7 @@ fn SheetApp(
                     >
                         "Sair da conta"
                     </button>
+                    </div>
                 </div>
                 <span>{move || save_status.get()}</span>
             </footer>
