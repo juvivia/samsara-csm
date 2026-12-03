@@ -3059,15 +3059,6 @@ fn SheetApp(
                             "Editar atributos"
                         </button>
                     </Show>
-                    </div>
-
-                    <div class="account-footer-right">
-                    <Show when=move || master_mode.get() && is_master && (tab.get() == 5 || tab.get() == 6)>
-                        <button type="button" class="resource-edit" disabled=move || combat_cards_saving.get()
-                            on:click=move |_| save_master_workspace()>
-                            {move || if combat_cards_saving.get() { "Salvando..." } else { "Salvar ficha" }}
-                        </button>
-                    </Show>
                     <Show when=move || viewing_as_master.get()>
                         <button type="button" class="resource-edit" on:click=move |_| {
                             restore_own_sheet();
@@ -3076,6 +3067,15 @@ fn SheetApp(
                             load_master_roster();
                             save_status.set("Retornou ao painel do Mestre.".to_string());
                         }>"Voltar ao Mestre"</button>
+                    </Show>
+                    </div>
+
+                    <div class="account-footer-right">
+                    <Show when=move || master_mode.get() && is_master && (tab.get() == 5 || tab.get() == 6)>
+                        <button type="button" class="resource-edit" disabled=move || combat_cards_saving.get()
+                            on:click=move |_| save_master_workspace()>
+                            {move || if combat_cards_saving.get() { "Salvando..." } else { "Salvar ficha" }}
+                        </button>
                     </Show>
                     <Show when=move || !master_mode.get()>
                     <button
