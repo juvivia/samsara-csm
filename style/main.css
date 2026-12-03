@@ -1646,3 +1646,38 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
         margin-top: 28px;
     }
 }
+
+
+/* Rodapé consistente em todas as abas:
+   ações auxiliares à esquerda e Salvar + Sair agrupados à direita. */
+.account-footer-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    width: 100%;
+}
+.account-footer-left,
+.account-footer-right {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.account-footer-right {
+    margin-left: auto;
+    justify-content: flex-end;
+}
+@media (max-width: 480px) {
+    .account-footer-actions {
+        align-items: stretch;
+    }
+    .account-footer-left,
+    .account-footer-right {
+        gap: 8px;
+    }
+    .account-footer-right {
+        margin-left: auto;
+    }
+}
