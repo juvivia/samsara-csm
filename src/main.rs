@@ -1743,6 +1743,11 @@ fn SheetApp(
                                 let pv = values.get("pv").and_then(|v| v.as_i64()).unwrap_or(0);
                                 let san = values.get("san").and_then(|v| v.as_i64()).unwrap_or(0);
                                 let pm = values.get("pm").and_then(|v| v.as_i64()).unwrap_or(0);
+                                let pm_label = if values.get("race").and_then(serde_json::Value::as_str) == Some("Pesadelo") {
+                                    "Sofrimento"
+                                } else {
+                                    "PM"
+                                };
                                 let hunger_value = values.get("hunger_state").and_then(serde_json::Value::as_str).unwrap_or("Normal").to_string();
                                 let thirst_value = values.get("thirst_state").and_then(serde_json::Value::as_str).unwrap_or("Normal").to_string();
                                 let hunger_card_id = card_id.clone();
@@ -1758,7 +1763,7 @@ fn SheetApp(
                                         </div>
                                         <div class="master-character-info">
                                             <h3>{character.name.clone()}</h3>
-                                            <p>{format!("PV: {} • SAN: {} • PM: {}", pv, san, pm)}</p>
+                                            <p>{format!("PV: {} • SAN: {} • {}: {}", pv, san, pm_label, pm)}</p>
                                             <div class="master-character-survival">
                                                 <label>
                                                     "Fome"
@@ -2682,20 +2687,20 @@ fn SheetApp(
                             </div>
                         </div>
                         <div class="resource-card resource-pm">
-                            <strong>"PM"</strong>
+                            <strong>{move || if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }}</strong>
                             <div class="resource-control" class:resource-low=move || { let s = sheet.get(); let max = if s.pm_max > 0 { s.pm_max } else { s.pm.max(1) }; s.pm <= max / 4 && s.pm <= max } class:resource-overflow=move || { let s = sheet.get(); let max = if s.pm_max > 0 { s.pm_max } else { s.pm.max(1) }; s.pm > max }>
-                                <button type="button" aria-label="Diminuir esforço em 5" on:click=move |_| sheet.update(|s| s.pm = s.pm.saturating_sub(5))>"≪"</button>
-                                <button type="button" aria-label="Diminuir esforço em 1" on:click=move |_| sheet.update(|s| s.pm = s.pm.saturating_sub(1))>"‹"</button>
+                                <button type="button" aria-label=move || format!("Diminuir {} em 5", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| s.pm = s.pm.saturating_sub(5))>"≪"</button>
+                                <button type="button" aria-label=move || format!("Diminuir {} em 1", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| s.pm = s.pm.saturating_sub(1))>"‹"</button>
                                 <div class="resource-meter">
                                     <div class="resource-meter-fill" style:width=move || { let s = sheet.get(); let max = if s.pm_max > 0 { s.pm_max } else { s.pm.max(1) }; format!("{}%", (s.pm.max(0).min(max) as f64 / max as f64 * 100.0)) }></div>
                                     <span>{move || sheet.get().pm.to_string()}</span>
                                     <span class="resource-value-separator">"/"</span>
                                     <span class:resource-max-hidden=move || resource_editing.get()>{move || { let s = sheet.get(); if s.pm_max > 0 { s.pm_max } else { s.pm.max(1) } }}</span>
                                     
-                                    <input class="resource-inline-max" type="number" min="0" aria-label="Máximo de esforço" class:resource-inline-max-visible=move || resource_editing.get() prop:value=move || { let s = sheet.get(); if s.pm_max > 0 { s.pm_max } else { s.pm.max(1) }.to_string() } on:input=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<i32>() { sheet.update(|s| { s.pm_max = v.max(0); }); } } />
+                                    <input class="resource-inline-max" type="number" min="0" aria-label=move || if sheet.get().race == "Pesadelo" { "Máximo de Sofrimento" } else { "Máximo de PM" } class:resource-inline-max-visible=move || resource_editing.get() prop:value=move || { let s = sheet.get(); if s.pm_max > 0 { s.pm_max } else { s.pm.max(1) }.to_string() } on:input=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<i32>() { sheet.update(|s| { s.pm_max = v.max(0); }); } } />
                                 </div>
-                                <button type="button" aria-label="Aumentar esforço em 1" on:click=move |_| sheet.update(|s| { let max = if s.pm_max > 0 { s.pm_max } else { i32::MAX }; s.pm = s.pm.saturating_add(1); })>"›"</button>
-                                <button type="button" aria-label="Aumentar esforço em 5" on:click=move |_| sheet.update(|s| { let max = if s.pm_max > 0 { s.pm_max } else { i32::MAX }; s.pm = s.pm.saturating_add(5); })>"≫"</button>
+                                <button type="button" aria-label=move || format!("Aumentar {} em 1", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| { let max = if s.pm_max > 0 { s.pm_max } else { i32::MAX }; s.pm = s.pm.saturating_add(1); })>"›"</button>
+                                <button type="button" aria-label=move || format!("Aumentar {} em 5", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| { let max = if s.pm_max > 0 { s.pm_max } else { i32::MAX }; s.pm = s.pm.saturating_add(5); })>"≫"</button>
                             </div>
                         </div>
                     </div>
