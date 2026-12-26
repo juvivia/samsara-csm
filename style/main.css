@@ -1029,23 +1029,35 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     white-space: pre-wrap;
 }
 
-/* Visual próprio para as observações exibidas ao jogador no popup de turno. */
+/* Formato de bloco de recado: ícone, cabeçalho próprio e contorno tracejado.
+   As cores continuam vindo do tema ativo do site. */
 .turn-notification .turn-popup-notes {
     margin: 14px 0;
     padding: 12px 14px;
-    border: 1px solid #766346;
-    border-left: 4px solid #c7a66a;
-    border-radius: 8px;
-    background: #27241e;
+    border: 1px dashed var(--theme-c-536b60);
+    border-radius: 10px 10px 10px 3px;
+    background: var(--theme-c-171d21);
     text-align: left;
 }
+.turn-popup-notes-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px dashed var(--theme-c-536b60);
+}
+.turn-popup-notes-heading svg {
+    flex: 0 0 18px;
+    color: var(--theme-c-b4d1c2);
+}
 .turn-notification .turn-popup-notes strong {
-    color: #e2c88e;
+    color: var(--theme-c-e8eeee);
     font-size: 12px;
 }
 .turn-notification .turn-popup-notes p {
-    margin: 7px 0 0;
-    color: #f0e8d8;
+    margin: 0;
+    color: var(--theme-c-e8eeee);
     font-size: 12px;
     line-height: 1.5;
     white-space: pre-wrap;
