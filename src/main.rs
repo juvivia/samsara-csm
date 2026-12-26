@@ -2977,14 +2977,6 @@ fn SheetApp(
                                         }]
                                     }
                                 } else { participant.conditions.clone() };
-                                view! {
-                                    {popup_conditions.into_iter().map(|condition| view! {
-                                        <section class="turn-popup-condition">
-                                            <strong>{format!("Condição: {}", condition.name)}</strong>
-                                            <p>{condition.description}</p>
-                                        </section>
-                                    }).collect_view()}
-                                }}
                                 {if !participant.notes.trim().is_empty() {
                                     view! {
                                         <section class="turn-popup-notes">
@@ -2993,6 +2985,14 @@ fn SheetApp(
                                         </section>
                                     }.into_any()
                                 } else { view! { <></> }.into_any() }}
+                                view! {
+                                    {popup_conditions.into_iter().map(|condition| view! {
+                                        <section class="turn-popup-condition">
+                                            <strong>{format!("Condição: {}", condition.name)}</strong>
+                                            <p>{condition.description}</p>
+                                        </section>
+                                    }).collect_view()}
+                                }}
                             </>
                         })}
                         <button type="button" on:click=move |_| turn_popup_open.set(false)>"Entendi"</button>
