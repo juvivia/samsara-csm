@@ -549,6 +549,58 @@ fn SheetApp(
     let combat_state = RwSignal::new(None::<cloud::CombatState>);
     let combat_error = RwSignal::new(String::new());
     let turn_popup_open = RwSignal::new(false);
+    let popup_scroll_y = RwSignal::new(None::<f64>);
+
+    // Bloqueia a página por trás do popup, mantendo a posição original.
+    // O próprio popup continua rolável quando seu conteúdo excede a tela.
+    Effect::new(move |_| {
+        let popup_visible = turn_popup_open.get() && !master_mode.get();
+
+        if popup_visible {
+            if popup_scroll_y.get_untracked().is_none() {
+                if let Some(window) = web_sys::window() {
+                    let scroll_y = window.scroll_y().unwrap_or(0.0);
+
+                    if let Some(document) = window.document() {
+                        if let Some(root) = document.document_element() {
+                            if let Ok(root) = root.dyn_into::<web_sys::HtmlElement>() {
+                                let _ = root.class_list().add_1("turn-popup-scroll-lock");
+                            }
+                        }
+
+                        if let Some(body) = document.body() {
+                            let _ = body.class_list().add_1("turn-popup-scroll-lock");
+                            let _ = body.style().set_property(
+                                "--turn-popup-scroll-y",
+                                &format!("-{}px", scroll_y),
+                            );
+                        }
+                    }
+
+                    popup_scroll_y.set(Some(scroll_y));
+                }
+            }
+        } else if let Some(scroll_y) = popup_scroll_y.get_untracked() {
+            if let Some(window) = web_sys::window() {
+                if let Some(document) = window.document() {
+                    if let Some(root) = document.document_element() {
+                        if let Ok(root) = root.dyn_into::<web_sys::HtmlElement>() {
+                            let _ = root.class_list().remove_1("turn-popup-scroll-lock");
+                        }
+                    }
+
+                    if let Some(body) = document.body() {
+                        let _ = body.class_list().remove_1("turn-popup-scroll-lock");
+                        let _ = body.style().remove_property("--turn-popup-scroll-y");
+                    }
+                }
+
+                window.scroll_to_with_x_and_y(0.0, scroll_y);
+            }
+
+            popup_scroll_y.set(None);
+        }
+    });
     let turn_popup_key = RwSignal::new(String::new());
     let turn_popup_participant = RwSignal::new(None::<cloud::CombatParticipant>);
     let expanded_turn_player = RwSignal::new(String::new());
