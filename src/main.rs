@@ -2411,6 +2411,13 @@ fn SheetApp(
                                 type="button"
                                 class="portrait-upload"
                                 class:uploading=move || portrait_uploading.get()
+                                class:has-portrait=move || {
+                                    if sheet.get().pv <= 0 {
+                                        critical_portrait_url.get().is_some()
+                                    } else {
+                                        portrait_url.get().is_some()
+                                    }
+                                }
                                 disabled=move || portrait_uploading.get() || viewing_as_master.get()
                                 title="Gerenciar retratos"
                                 aria-label="Gerenciar retrato normal e portrait crítico"
