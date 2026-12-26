@@ -863,6 +863,21 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     font-size: 10px;
     font-weight: 700;
 }
+/* Trava a página de fundo enquanto o aviso de turno estiver aberto. */
+html.turn-popup-scroll-lock {
+    overflow: hidden !important;
+    overscroll-behavior: none !important;
+}
+body.turn-popup-scroll-lock {
+    position: fixed !important;
+    top: var(--turn-popup-scroll-y, 0px) !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    overflow: hidden !important;
+    overscroll-behavior: none !important;
+}
+
 .turn-notification-backdrop {
     position: fixed;
     inset: 0;
@@ -872,6 +887,8 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     padding: 20px;
     background: rgba(0, 0, 0, .68);
     backdrop-filter: blur(7px);
+    overflow: hidden;
+    overscroll-behavior: none;
 }
 .turn-notification {
     width: min(420px, 100%);
@@ -881,6 +898,11 @@ footer { border-top: 1px solid var(--theme-c-30383e); padding-top: 20px; }
     background: var(--theme-c-171d21);
     box-shadow: 0 18px 70px rgba(0,0,0,.5);
     text-align: center;
+    max-height: calc(100vh - 40px);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
 }
 .turn-notification > span {
     color: var(--theme-c-b4d1c2);
