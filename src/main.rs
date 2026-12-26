@@ -2967,33 +2967,47 @@ fn SheetApp(
                     <div class="turn-notification">
                         <h2>"É a sua vez!"</h2>
                         <p>"Seu personagem está na vez de agir."</p>
-                        {move || turn_popup_participant.get().map(|participant| view! {
-                            <>
-                                {let popup_conditions = if participant.conditions.is_empty() {
-                                    if participant.condition_name.is_empty() { Vec::new() } else {
-                                        vec![cloud::CombatCondition {
-                                            name: participant.condition_name.clone(),
-                                            description: participant.condition_description.clone(),
-                                        }]
-                                    }
-                                } else { participant.conditions.clone() };
-                                {if !participant.notes.trim().is_empty() {
-                                    view! {
-                                        <section class="turn-popup-notes">
-                                            <strong>"Observações do Mestre"</strong>
-                                            <p>{participant.notes}</p>
-                                        </section>
-                                    }.into_any()
-                                } else { view! { <></> }.into_any() }}
-                                view! {
+                        {move || turn_popup_participant.get().map(|participant| {
+                            let popup_conditions = if participant.conditions.is_empty() {
+                                if participant.condition_name.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    vec![cloud::CombatCondition {
+                                        name: participant.condition_name.clone(),
+                                        description: participant.condition_description.clone(),
+                                    }]
+                                }
+                            } else {
+                                participant.conditions.clone()
+                            };
+                            let popup_notes = participant.notes.clone();
+
+                            view! {
+                                <>
+                                    {if !popup_notes.trim().is_empty() {
+                                        view! {
+                                            <section class="turn-popup-notes">
+                                                <div class="turn-popup-notes-heading">
+                                                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                        <path d="M7 3.75h8l4 4V20a1 1 0 0 1-1 1H7a2 2 0 0 1-2-2V5.75a2 2 0 0 1 2-2Z"/>
+                                                        <path d="M15 3.75v4h4M8.5 12h7M8.5 15.5h7"/>
+                                                    </svg>
+                                                    <strong>"Observações do Mestre"</strong>
+                                                </div>
+                                                <p>{popup_notes.clone()}</p>
+                                            </section>
+                                        }.into_any()
+                                    } else {
+                                        view! { <></> }.into_any()
+                                    }}
                                     {popup_conditions.into_iter().map(|condition| view! {
                                         <section class="turn-popup-condition">
                                             <strong>{format!("Condição: {}", condition.name)}</strong>
                                             <p>{condition.description}</p>
                                         </section>
                                     }).collect_view()}
-                                }}
-                            </>
+                                </>
+                            }
                         })}
                         <button type="button" on:click=move |_| turn_popup_open.set(false)>"Entendi"</button>
                     </div>
