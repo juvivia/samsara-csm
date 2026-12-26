@@ -381,6 +381,13 @@
     }
 }
 
+/* Em telas mobile, remove a câmera sobre a imagem já configurada. */
+@media (max-width: 600px) {
+    .portrait-upload.has-portrait .portrait-upload-icon {
+        display: none;
+    }
+}
+
 /* Botão de rotação integrado ao canto do item médio do inventário. */
 .inventory-item {
     position: relative;
