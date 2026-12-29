@@ -261,7 +261,7 @@ pub(crate) fn Inventory(
                                         width: item_width,
                                         height: item_height,
                                         name: String::new(),
-                                        color: default_inventory_item_color(&selected_theme.get_untracked()).to_string(),
+                                        color: "#536b60".to_string(),
                                         description: String::new(),
                                     });
                                     new_id = Some(id);
@@ -289,13 +289,18 @@ pub(crate) fn Inventory(
                 item.name.clone()
             };
             let title = label.clone();
+            let background_color = if item.color.eq_ignore_ascii_case("#536b60") {
+                default_inventory_item_color(&selected_theme.get())
+            } else {
+                item.color.as_str()
+            };
             let style = format!(
                 "grid-column: {} / span {}; grid-row: {} / span {}; background: {};",
                 item.x + 1,
                 item.width,
                 item.y + 1,
                 item.height,
-                item.color
+                background_color
             );
 
             view! {
@@ -346,6 +351,11 @@ pub(crate) fn Inventory(
             Some(item) => {
                 let item_id = item.id;
                 let item_display_name = if item.name.trim().is_empty() { "Item".to_string() } else { item.name.clone() };
+                let display_color = if item.color.eq_ignore_ascii_case("#536b60") {
+                    default_inventory_item_color(&selected_theme.get())
+                } else {
+                    item.color.as_str()
+                };
                 view! {
                     <div class="inventory-editor">
                         <div class="section-heading inventory-editor-heading">
@@ -418,7 +428,7 @@ pub(crate) fn Inventory(
                             <input
                                 class="inventory-color"
                                 type="color"
-                                prop:value=item.color.clone()
+                                prop:value=display_color.to_string()
                                 on:input=move |ev| {
                                     let value = event_target_value(&ev);
                                     sheet.update(|s| {
