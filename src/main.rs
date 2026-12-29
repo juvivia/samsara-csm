@@ -476,7 +476,9 @@ fn skill_stable_rect_top(element: &web_sys::Element) -> f64 {
 fn skill_drop_after(element: &web_sys::Element, pointer_y: f64) -> Option<bool> {
     let rect = element.get_bounding_client_rect();
     let relative_y = pointer_y - skill_stable_rect_top(element);
-    let edge_size = rect.height() * 0.4;
+    // Faixas maiores tornam a inserção antes/depois mais fáceis de acionar,
+    // mantendo uma pequena região central para criar/juntar pastas.
+    let edge_size = rect.height() * 0.43;
 
     if relative_y <= edge_size {
         Some(false)
