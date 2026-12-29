@@ -427,6 +427,24 @@ fn remove_skill_entry(items: &mut Vec<SkillEntry>, name: &str) -> bool {
     false
 }
 
+fn detach_skill_entry(items: &mut Vec<SkillEntry>, folder_name: &str, child_name: &str) -> bool {
+    let Some(folder_index) = items.iter().position(|item| item.name == folder_name && !item.children.is_empty()) else {
+        return false;
+    };
+    let Some(child_index) = items[folder_index].children.iter().position(|child| child.name == child_name) else {
+        return false;
+    };
+
+    let child = items[folder_index].children.remove(child_index);
+    items.insert(folder_index + 1, child);
+
+    // Pastas vazias não possuem representação própria no modelo atual.
+    if items[folder_index].children.is_empty() {
+        items.remove(folder_index);
+    }
+    true
+}
+
 fn merge_skill_entries(items: &mut Vec<SkillEntry>, source_name: &str, target_name: &str) -> bool {
     if source_name == target_name { return false; }
     let Some(source_index) = items.iter().position(|item| item.name == source_name) else {
@@ -1254,6 +1272,27 @@ fn SheetApp(
         }
     };
 
+    let drop_skill_outside_folder = move |ev: web_sys::DragEvent| {
+        ev.prevent_default();
+        let payload = ev.data_transfer()
+            .and_then(|data| data.get_data("text/plain").ok())
+            .unwrap_or_default();
+        let Ok((kind, folder_name, child_name)) =
+            serde_json::from_str::<(String, String, String)>(&payload)
+        else {
+            return;
+        };
+        if kind != "samsara-folder-child" {
+            return;
+        }
+
+        let mut items = skill_items();
+        if detach_skill_entry(&mut items, &folder_name, &child_name) {
+            save_skill_items(items);
+            editing_skills.update(|names| names.retain(|name| name != &child_name));
+        }
+    };
+
     let submit_skill = move |_| {
         if !skill_form_open.get() {
             skill_form_open.set(true);
@@ -1534,8 +1573,24 @@ fn SheetApp(
                                                             child.description.clone()
                                                         };
                                                         let child_editing = editing_skills.get().contains(&child.name);
+                                                        let child_drag_folder = folder_name.clone();
+                                                        let child_drag_name = child.name.clone();
                                                         view! {
-                                                            <div class="skill-folder-child">
+                                                            <div
+                                                                class="skill-folder-child"
+                                                                draggable="true"
+                                                                on:dragstart=move |ev: web_sys::DragEvent| {
+                                                                    if let Some(data) = ev.data_transfer() {
+                                                                        let payload = serde_json::to_string(&(
+                                                                            "samsara-folder-child",
+                                                                            child_drag_folder.clone(),
+                                                                            child_drag_name.clone(),
+                                                                        )).unwrap_or_default();
+                                                                        let _ = data.set_data("text/plain", &payload);
+                                                                        data.set_effect_allowed("move");
+                                                                    }
+                                                                }
+                                                            >
                                                                 <div class="item-title skill-entry-heading">
                                                                     {if child_editing {
                                                                         view! {
@@ -1632,6 +1687,13 @@ fn SheetApp(
                                                             </div>
                                                         }
                                                     }).collect_view()}
+                                                </div>
+                                                <div
+                                                    class="skill-unfolder-dropzone"
+                                                    on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
+                                                    on:drop=move |ev: web_sys::DragEvent| drop_skill_outside_folder(ev)
+                                                >
+                                                    "Arraste uma habilidade até aqui para removê-la da pasta"
                                                 </div>
                                             </div>
                                         }.into_any()
