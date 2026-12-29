@@ -23,6 +23,17 @@ pub(crate) fn default_inventory_height() -> u8 {
     6
 }
 
+fn default_inventory_item_color(theme: &str) -> &'static str {
+    match theme {
+        "blue" => "#545f6a",
+        "red" => "#6b5453",
+        "yellow" => "#6b6653",
+        "purple" => "#61536b",
+        "mono" => "#5f5f5f",
+        _ => "#536b60",
+    }
+}
+
 fn inventory_size_for_selection(size: &str) -> Option<(u8, u8)> {
     match size {
         "1x1" => Some((1, 1)),
@@ -188,7 +199,10 @@ fn coordinate_to_cell(
 
 /// Componente principal do inventário.
 #[component]
-pub(crate) fn Inventory(sheet: RwSignal<crate::Sheet>) -> impl IntoView {
+pub(crate) fn Inventory(
+    sheet: RwSignal<crate::Sheet>,
+    selected_theme: RwSignal<String>,
+) -> impl IntoView {
     let selected_size = RwSignal::new("1x1".to_string());
     let selected_item = RwSignal::new(None::<u32>);
     let pending_delete = RwSignal::new(None::<(u32, String)>);
@@ -247,7 +261,7 @@ pub(crate) fn Inventory(sheet: RwSignal<crate::Sheet>) -> impl IntoView {
                                         width: item_width,
                                         height: item_height,
                                         name: String::new(),
-                                        color: "#536b60".to_string(),
+                                        color: default_inventory_item_color(&selected_theme.get_untracked()).to_string(),
                                         description: String::new(),
                                     });
                                     new_id = Some(id);
