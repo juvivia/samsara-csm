@@ -3193,7 +3193,7 @@ fn SheetApp(
                             <p class="hint">"Escreva.."</p>
                             <textarea class="notes" rows="24" placeholder="Escreva aqui..." prop:value=move || sheet.get().notes.clone() on:input=move |ev| sheet.update(|s| s.notes = event_target_value(&ev))></textarea>
                         </div>
-                        <inventory::Inventory sheet=sheet />
+                        <inventory::Inventory sheet=sheet selected_theme=selected_theme />
                     </div>
                 </Show>
             </section>
