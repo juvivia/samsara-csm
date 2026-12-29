@@ -1316,7 +1316,11 @@ fn SheetApp(
             .into_any()
         } else {
             view! {
-                <div class="item-list skill-item-list">
+                <div
+                    class="item-list skill-item-list"
+                    on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
+                    on:drop=move |ev: web_sys::DragEvent| drop_skill_outside_folder(ev)
+                >
                     {items.into_iter().map(|entry| {
                         let entry_name = entry.name.clone();
                         let entry_name_for_drag = entry.name.clone();
@@ -1451,7 +1455,10 @@ fn SheetApp(
                                 <div
                                     class="item skill-folder"
                                     on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
-                                    on:drop=move |ev: web_sys::DragEvent| drop_skill_on(folder_name_for_drop.clone(), ev)
+                                    on:drop=move |ev: web_sys::DragEvent| {
+                                        ev.stop_propagation();
+                                        drop_skill_on(folder_name_for_drop.clone(), ev);
+                                    }
                                 >
                                     <div class="item-title skill-folder-heading">
                                         {if is_expanded {
@@ -1687,13 +1694,6 @@ fn SheetApp(
                                                             </div>
                                                         }
                                                     }).collect_view()}
-                                                </div>
-                                                <div
-                                                    class="skill-unfolder-dropzone"
-                                                    on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
-                                                    on:drop=move |ev: web_sys::DragEvent| drop_skill_outside_folder(ev)
-                                                >
-                                                    "Arraste uma habilidade até aqui para removê-la da pasta"
                                                 </div>
                                             </div>
                                         }.into_any()
