@@ -1375,7 +1375,6 @@ fn SheetApp(
                         let entry_name = entry.name.clone();
                         let entry_name_for_drag = entry.name.clone();
                         let entry_name_for_drop = entry.name.clone();
-                        let entry_name_for_drag_end = entry.name.clone();
                         let entry_name_for_indicator_before = entry.name.clone();
                         let entry_name_for_indicator_after = entry.name.clone();
                         let entry_name_for_remove = entry.name.clone();
@@ -1508,7 +1507,6 @@ fn SheetApp(
                             let folder_name_for_toggle = entry.name.clone();
                             let folder_name_for_drop = entry.name.clone();
                             let folder_name_for_drag = entry.name.clone();
-                            let folder_name_for_drag_end = entry.name.clone();
                             let folder_name_for_indicator_before = entry.name.clone();
                             let folder_name_for_indicator_after = entry.name.clone();
                             let folder_name_for_description = entry.name.clone();
