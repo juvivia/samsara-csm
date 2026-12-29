@@ -598,15 +598,6 @@ input[type="number"]::-webkit-outer-spin-button {
     cursor: grabbing;
 }
 
-.skill-unfolder-dropzone {
-    margin-top: 10px;
-    padding: 10px 12px;
-    border: 1px dashed var(--theme-c-52685d);
-    border-radius: 7px;
-    color: var(--theme-c-91a69b);
-    font-size: 11px;
-    text-align: center;
-}
 
 .skill-folder-child .item-title strong {
     font-size: 12px;
