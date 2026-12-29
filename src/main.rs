@@ -1475,7 +1475,7 @@ fn SheetApp(
                 skill_drop_position.set(None);
             }
         } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
-            skill_drop_position.set(skill_drop_position_from_list(&list, y));
+            skill_drop_position.set(skill_drop_position_from_list(&list, y as i32));
         } else {
             skill_drop_position.set(None);
         }
@@ -1534,7 +1534,7 @@ fn SheetApp(
                             }
                         }
                     } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
-                        if let Some((target_name, after)) = skill_drop_position_from_list(&list, y) {
+                        if let Some((target_name, after)) = skill_drop_position_from_list(&list, y as i32) {
                             let mut items = skill_items();
                             if reorder_skill_entry(&mut items, &payload, &target_name, after) {
                                 save_skill_items(items);
