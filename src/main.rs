@@ -1453,6 +1453,7 @@ fn SheetApp(
 
         ev.prevent_default();
         touch_skill_active.set(true);
+        skill_dragging.set(true);
         skill_reordering.set(true);
 
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
@@ -1545,6 +1546,7 @@ fn SheetApp(
         }
         touch_skill_candidate.set(None);
         touch_skill_active.set(false);
+        skill_dragging.set(false);
         skill_reordering.set(false);
         skill_drop_position.set(None);
     };
@@ -1611,6 +1613,7 @@ fn SheetApp(
                                     on:touchcancel=move |_| {
                                         touch_skill_candidate.set(None);
                                         touch_skill_active.set(false);
+                                        skill_dragging.set(false);
                                         skill_reordering.set(false);
                                         skill_drop_position.set(None);
                                     }
