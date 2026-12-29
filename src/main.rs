@@ -607,6 +607,9 @@ fn SheetApp(
     let skill_dragging = RwSignal::new(false);
     let skill_drop_position = RwSignal::new(None::<(String, bool)>);
     let skill_reordering = RwSignal::new(false);
+    // Estado separado para o gesto de arrastar por pressão longa no mobile.
+    let touch_skill_candidate = RwSignal::new(None::<(String, f64, f64, f64)>);
+    let touch_skill_active = RwSignal::new(false);
     let portrait_url = RwSignal::new(None::<String>);
     let critical_portrait_url = RwSignal::new(None::<String>);
     let portrait_load_retry = RwSignal::new(false);
@@ -1415,6 +1418,137 @@ fn SheetApp(
         }
     };
 
+    let start_skill_touch = move |payload: String, ev: web_sys::TouchEvent| {
+        let coarse = web_sys::window()
+            .and_then(|window| window.match_media("(pointer: coarse)").ok().flatten())
+            .map(|media| media.matches())
+            .unwrap_or(false);
+        if !coarse { return; }
+        if let Some(touch) = ev.touches().item(0) {
+            touch_skill_candidate.set(Some((
+                payload,
+                js_sys::Date::now(),
+                f64::from(touch.client_x()),
+                f64::from(touch.client_y()),
+            )));
+            touch_skill_active.set(false);
+        }
+    };
+
+    let move_skill_touch = move |ev: web_sys::TouchEvent| {
+        let Some((_, started, start_x, start_y)) = touch_skill_candidate.get_untracked() else {
+            return;
+        };
+        let Some(touch) = ev.touches().item(0) else { return; };
+        let x = f64::from(touch.client_x());
+        let y = f64::from(touch.client_y());
+        let elapsed = js_sys::Date::now() - started;
+        let distance = ((x - start_x).powi(2) + (y - start_y).powi(2)).sqrt();
+        if elapsed < 420.0 {
+            if distance > 12.0 {
+                touch_skill_candidate.set(None);
+            }
+            return;
+        }
+
+        ev.prevent_default();
+        touch_skill_active.set(true);
+        skill_reordering.set(true);
+
+        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            return;
+        };
+        let Some(target) = document.element_from_point(x as f32, y as f32) else {
+            skill_drop_position.set(None);
+            return;
+        };
+        if let Ok(Some(card)) = target.closest(".skill-entry, .skill-folder") {
+            let name = card.get_attribute("data-skill-name").unwrap_or_default();
+            let rect = card.get_bounding_client_rect();
+            let relative = if rect.height() > 0.0 { (y - rect.top()) / rect.height() } else { 0.5 };
+            if relative <= 0.25 {
+                skill_drop_position.set(Some((name, false)));
+            } else if relative >= 0.75 {
+                skill_drop_position.set(Some((name, true)));
+            } else {
+                skill_drop_position.set(None);
+            }
+        } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
+            skill_drop_position.set(skill_drop_position_from_list(&list, y));
+        } else {
+            skill_drop_position.set(None);
+        }
+    };
+
+    let end_skill_touch = move |ev: web_sys::TouchEvent| {
+        if !touch_skill_active.get_untracked() {
+            touch_skill_candidate.set(None);
+            return;
+        }
+        ev.prevent_default();
+        if let (Some((payload, _, _, _)), Some(touch)) =
+            (touch_skill_candidate.get_untracked(), ev.changed_touches().item(0))
+        {
+            let x = f64::from(touch.client_x());
+            let y = f64::from(touch.client_y());
+            if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+                if let Some(target) = document.element_from_point(x as f32, y as f32) {
+                    let child_payload = serde_json::from_str::<(String, String, String)>(&payload).ok();
+                    if let Some((kind, source_folder, child_name)) = child_payload {
+                        if kind == "samsara-folder-child" {
+                            let target_folder = target.closest(".skill-folder").ok().flatten()
+                                .and_then(|folder| folder.get_attribute("data-skill-name"));
+                            if target_folder.as_deref() != Some(source_folder.as_str()) {
+                                let mut items = skill_items();
+                                if detach_skill_entry(&mut items, &source_folder, &child_name) {
+                                    save_skill_items(items);
+                                    editing_skills.update(|names| names.retain(|name| name != &child_name));
+                                }
+                            }
+                        }
+                    } else if let Ok(Some(card)) = target.closest(".skill-entry, .skill-folder") {
+                        let target_name = card.get_attribute("data-skill-name").unwrap_or_default();
+                        let rect = card.get_bounding_client_rect();
+                        let relative = if rect.height() > 0.0 { (y - rect.top()) / rect.height() } else { 0.5 };
+                        if relative <= 0.25 || relative >= 0.75 {
+                            let after = relative >= 0.75;
+                            let mut items = skill_items();
+                            if reorder_skill_entry(&mut items, &payload, &target_name, after) {
+                                save_skill_items(items);
+                            }
+                        } else if !payload.is_empty() && payload != target_name {
+                            let mut items = skill_items();
+                            if merge_skill_entries(&mut items, &payload, &target_name) {
+                                let folder_name = items.iter()
+                                    .find(|item| (item.name == target_name && item.children.iter().any(|child| child.name == payload))
+                                        || (item.children.iter().any(|child| child.name == payload)
+                                            && item.children.iter().any(|child| child.name == target_name)))
+                                    .map(|item| item.name.clone());
+                                save_skill_items(items);
+                                if let Some(folder_name) = folder_name {
+                                    expanded_skill_folders.update(|expanded| {
+                                        if !expanded.contains(&folder_name) { expanded.push(folder_name); }
+                                    });
+                                }
+                            }
+                        }
+                    } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
+                        if let Some((target_name, after)) = skill_drop_position_from_list(&list, y) {
+                            let mut items = skill_items();
+                            if reorder_skill_entry(&mut items, &payload, &target_name, after) {
+                                save_skill_items(items);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        touch_skill_candidate.set(None);
+        touch_skill_active.set(false);
+        skill_reordering.set(false);
+        skill_drop_position.set(None);
+    };
+
     let submit_skill = move |_| {
         if !skill_form_open.get() {
             skill_form_open.set(true);
@@ -1467,6 +1601,19 @@ fn SheetApp(
                                     class="item skill-entry"
                                     attr:data-skill-name=entry_name.clone()
                                     draggable="true"
+                                    on:touchstart={
+                                        let start = start_skill_touch.clone();
+                                        let payload = entry_name_for_drag.clone();
+                                        move |ev: web_sys::TouchEvent| start(payload.clone(), ev)
+                                    }
+                                    on:touchmove=move |ev: web_sys::TouchEvent| move_skill_touch(ev)
+                                    on:touchend=move |ev: web_sys::TouchEvent| end_skill_touch(ev)
+                                    on:touchcancel=move |_| {
+                                        touch_skill_candidate.set(None);
+                                        touch_skill_active.set(false);
+                                        skill_reordering.set(false);
+                                        skill_drop_position.set(None);
+                                    }
                                     class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_before && !*after).unwrap_or(false)
                                     class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_after && *after).unwrap_or(false)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
@@ -1596,6 +1743,25 @@ fn SheetApp(
                                     class="item skill-folder"
                                     attr:data-skill-name=folder_name.clone()
                                     draggable=(!is_expanded).to_string()
+                                    on:touchstart={
+                                        let start = start_skill_touch.clone();
+                                        let payload = folder_name_for_drag.clone();
+                                        move |ev: web_sys::TouchEvent| {
+                                            if !is_expanded { start(payload.clone(), ev); }
+                                        }
+                                    }
+                                    on:touchmove=move |ev: web_sys::TouchEvent| {
+                                        if !is_expanded { move_skill_touch(ev); }
+                                    }
+                                    on:touchend=move |ev: web_sys::TouchEvent| {
+                                        if !is_expanded { end_skill_touch(ev); }
+                                    }
+                                    on:touchcancel=move |_| {
+                                        touch_skill_candidate.set(None);
+                                        touch_skill_active.set(false);
+                                        skill_reordering.set(false);
+                                        skill_drop_position.set(None);
+                                    }
                                     class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_before && !*after).unwrap_or(false)
                                     class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_after && *after).unwrap_or(false)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
@@ -1746,6 +1912,23 @@ fn SheetApp(
                                                             <div
                                                                 class="skill-folder-child"
                                                                 draggable="true"
+                                                                on:touchstart={
+                                                                    let start = start_skill_touch.clone();
+                                                                    let payload = serde_json::to_string(&(
+                                                                        "samsara-folder-child",
+                                                                        child_drag_folder.clone(),
+                                                                        child_drag_name.clone(),
+                                                                    )).unwrap_or_default();
+                                                                    move |ev: web_sys::TouchEvent| start(payload.clone(), ev)
+                                                                }
+                                                                on:touchmove=move |ev: web_sys::TouchEvent| move_skill_touch(ev)
+                                                                on:touchend=move |ev: web_sys::TouchEvent| end_skill_touch(ev)
+                                                                on:touchcancel=move |_| {
+                                                                    touch_skill_candidate.set(None);
+                                                                    touch_skill_active.set(false);
+                                                                    skill_reordering.set(false);
+                                                                    skill_drop_position.set(None);
+                                                                }
                                                                 on:dragstart=move |ev: web_sys::DragEvent| {
                                                                     skill_dragging.set(true);
                                                                     skill_reordering.set(false);
