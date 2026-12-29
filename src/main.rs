@@ -491,7 +491,9 @@ fn skill_drop_after(element: &web_sys::Element, pointer_y: f64) -> Option<bool> 
 
 /// Identifica se o drag está sobre o espaço vazio da lista, e não sobre um cartão.
 fn skill_list_is_drop_gap_target(ev: &web_sys::DragEvent) -> bool {
-    ev.target()
+    // O evento pode ter começado em um elemento interno do card; para
+    // identificar o handler da lista, precisamos verificar current_target.
+    ev.current_target()
         .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
         .and_then(|target| target.get_attribute("class"))
         .map(|classes| classes.split_whitespace().any(|class| class == "skill-item-list"))
