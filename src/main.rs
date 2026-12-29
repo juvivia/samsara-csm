@@ -459,6 +459,41 @@ fn skill_drop_after(ev: &web_sys::DragEvent) -> Option<bool> {
         })
 }
 
+/// Identifica se o drag está sobre o espaço vazio da lista, e não sobre um cartão.
+fn skill_list_is_drop_gap_target(ev: &web_sys::DragEvent) -> bool {
+    ev.target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .and_then(|target| target.get_attribute("class"))
+        .map(|classes| classes.split_whitespace().any(|class| class == "skill-item-list"))
+        .unwrap_or(false)
+}
+
+/// Encontra o ponto de inserção pelo centro vertical dos cartões da lista.
+/// Isso permite indicar destino mesmo quando o cursor está no gap entre cartões.
+fn skill_drop_position_from_list(
+    list: &web_sys::Element,
+    pointer_y: i32,
+) -> Option<(String, bool)> {
+    let mut next = list.first_element_child();
+    let mut last_name = None;
+
+    while let Some(element) = next {
+        next = element.next_element_sibling();
+        let Some(name) = element.get_attribute("data-skill-name") else {
+            continue;
+        };
+        let rect = element.get_bounding_client_rect();
+
+        if f64::from(pointer_y) < rect.top() + rect.height() / 2.0 {
+            return Some((name, false));
+        }
+
+        last_name = Some(name);
+    }
+
+    last_name.map(|name| (name, true))
+}
+
 fn detach_skill_entry(items: &mut Vec<SkillEntry>, folder_name: &str, child_name: &str) -> bool {
     let Some(folder_index) = items.iter().position(|item| item.name == folder_name && !item.children.is_empty()) else {
         return false;
@@ -1286,6 +1321,39 @@ fn SheetApp(
         }
     };
 
+    // Atualiza o destino quando o cursor está no espaço entre os cartões.
+    let update_skill_drop_position_in_gap = move |ev: web_sys::DragEvent| {
+        if !skill_reordering.get() || !skill_list_is_drop_gap_target(&ev) {
+            return;
+        }
+        ev.prevent_default();
+        let Some(list) = ev.current_target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        else {
+            return;
+        };
+        skill_drop_position.set(skill_drop_position_from_list(&list, ev.client_y()));
+    };
+
+    // Solta no espaço vazio usando o destino exibido pela prévia.
+    let drop_skill_between = move |ev: web_sys::DragEvent| {
+        if !skill_reordering.get_untracked() || !skill_list_is_drop_gap_target(&ev) {
+            return;
+        }
+        ev.prevent_default();
+        let payload = ev.data_transfer()
+            .and_then(|data| data.get_data("text/plain").ok())
+            .unwrap_or_default();
+
+        if let Some((target_name, after)) = skill_drop_position.get_untracked() {
+            let mut items = skill_items();
+            if reorder_skill_entry(&mut items, &payload, &target_name, after) {
+                save_skill_items(items);
+            }
+        }
+        skill_drop_position.set(None);
+    };
+
     let drop_skill_on = move |target_name: String, ev: web_sys::DragEvent| {
         ev.prevent_default();
         let payload = ev.data_transfer()
@@ -1370,7 +1438,11 @@ fn SheetApp(
             .into_any()
         } else {
             view! {
-                <div class="item-list skill-item-list">
+                <div
+                    class="item-list skill-item-list"
+                    on:dragover=move |ev: web_sys::DragEvent| update_skill_drop_position_in_gap(ev)
+                    on:drop=move |ev: web_sys::DragEvent| drop_skill_between(ev)
+                >
                     {items.into_iter().map(|entry| {
                         let entry_name = entry.name.clone();
                         let entry_name_for_drag = entry.name.clone();
@@ -1393,6 +1465,7 @@ fn SheetApp(
                             view! {
                                 <div
                                     class="item skill-entry"
+                                    attr:data-skill-name=entry_name.clone()
                                     draggable="true"
                                     class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_before && !*after).unwrap_or(false)
                                     class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_after && *after).unwrap_or(false)
@@ -1521,6 +1594,7 @@ fn SheetApp(
                             view! {
                                 <div
                                     class="item skill-folder"
+                                    attr:data-skill-name=folder_name.clone()
                                     draggable=(!is_expanded).to_string()
                                     class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_before && !*after).unwrap_or(false)
                                     class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_after && *after).unwrap_or(false)
