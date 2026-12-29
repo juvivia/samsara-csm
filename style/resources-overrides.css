@@ -1937,17 +1937,44 @@ input[type="number"]::-webkit-outer-spin-button {
     pointer-events: auto;
 }
 
-/* Espaço de encaixe durante a reorganização das habilidades. */
+/* Prévia de encaixe e espaço ampliado durante a reorganização das habilidades. */
+.skill-item-list > .skill-drop-before,
+.skill-item-list > .skill-drop-after {
+    position: relative;
+}
+
 .skill-item-list > .skill-drop-before {
-    margin-top: 9px;
+    margin-top: 15px;
 }
 
 .skill-item-list > .skill-drop-after {
-    margin-bottom: 9px;
+    margin-bottom: 15px;
+}
+
+.skill-item-list > .skill-drop-before::before,
+.skill-item-list > .skill-drop-after::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    height: 8px;
+    border: 1px dashed var(--theme-c-b4d1c2);
+    border-radius: 6px;
+    background: var(--theme-c-b4d1c2);
+    opacity: .28;
+    pointer-events: none;
+}
+
+.skill-item-list > .skill-drop-before::before {
+    top: -16px;
+}
+
+.skill-item-list > .skill-drop-after::after {
+    bottom: -16px;
 }
 
 .skill-item-list > .item[draggable="true"] {
-    transition: margin 130ms ease;
+    transition: margin 160ms ease;
 }
 
 .skill-folder[draggable="false"] {
