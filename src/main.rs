@@ -442,21 +442,49 @@ fn reorder_skill_entry(items: &mut Vec<SkillEntry>, source_name: &str, target_na
     true
 }
 
-fn skill_drop_after(ev: &web_sys::DragEvent) -> Option<bool> {
-    ev.current_target()
-        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-        .and_then(|element| {
-            let rect = element.get_bounding_client_rect();
-            let relative_y = ev.client_y() as f64 - rect.top();
-            let edge_size = rect.height() * 0.25;
-            if relative_y <= edge_size {
-                Some(false)
-            } else if relative_y >= rect.height() - edge_size {
-                Some(true)
-            } else {
-                None
-            }
-        })
+fn skill_element_has_class(element: &web_sys::Element, class_name: &str) -> bool {
+    element.get_attribute("class")
+        .map(|classes| classes.split_whitespace().any(|class| class == class_name))
+        .unwrap_or(false)
+}
+
+/// Recupera a posição vertical original do cartão, desconsiderando o espaço
+/// temporário criado pelo indicador de inserção.
+fn skill_stable_rect_top(element: &web_sys::Element) -> f64 {
+    let own_before_space = skill_element_has_class(element, "skill-drop-before");
+    let mut inherited_space = false;
+    let mut previous = element.previous_element_sibling();
+
+    while let Some(sibling) = previous {
+        if skill_element_has_class(&sibling, "skill-drop-before")
+            || skill_element_has_class(&sibling, "skill-drop-after")
+        {
+            inherited_space = true;
+            break;
+        }
+        previous = sibling.previous_element_sibling();
+    }
+
+    element.get_bounding_client_rect().top()
+        - if own_before_space { 15.0 } else { 0.0 }
+        - if inherited_space { 15.0 } else { 0.0 }
+}
+
+/// Define a inserção usando a geometria original do cartão.
+/// A faixa de antes/depois ocupa 40% de cada borda; o centro continua
+/// reservado para juntar habilidades em uma pasta.
+fn skill_drop_after(element: &web_sys::Element, pointer_y: f64) -> Option<bool> {
+    let rect = element.get_bounding_client_rect();
+    let relative_y = pointer_y - skill_stable_rect_top(element);
+    let edge_size = rect.height() * 0.4;
+
+    if relative_y <= edge_size {
+        Some(false)
+    } else if relative_y >= rect.height() - edge_size {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 /// Identifica se o drag está sobre o espaço vazio da lista, e não sobre um cartão.
@@ -483,8 +511,9 @@ fn skill_drop_position_from_list(
             continue;
         };
         let rect = element.get_bounding_client_rect();
+        let stable_top = skill_stable_rect_top(&element);
 
-        if f64::from(pointer_y) < rect.top() + rect.height() / 2.0 {
+        if f64::from(pointer_y) < stable_top + rect.height() / 2.0 {
             return Some((name, false));
         }
 
@@ -1319,9 +1348,13 @@ fn SheetApp(
     };
 
     let update_skill_drop_position = move |target_name: String, ev: &web_sys::DragEvent| {
-        if skill_reordering.get() {
-            skill_drop_position.set(skill_drop_after(ev).map(|after| (target_name, after)));
+        if !skill_reordering.get() {
+            return;
         }
+        let after = ev.current_target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            .and_then(|element| skill_drop_after(&element, f64::from(ev.client_y())));
+        skill_drop_position.set(after.map(|after| (target_name, after)));
     };
 
     // Atualiza o destino quando o cursor está no espaço entre os cartões.
@@ -1364,7 +1397,10 @@ fn SheetApp(
             .unwrap_or_default();
 
         if skill_reordering.get() {
-            if let Some(after) = skill_drop_after(&ev) {
+            let after = ev.current_target()
+                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+                .and_then(|element| skill_drop_after(&element, f64::from(ev.client_y())));
+            if let Some(after) = after {
                 let mut items = skill_items();
                 if reorder_skill_entry(&mut items, &payload, &target_name, after) {
                     save_skill_items(items);
@@ -1465,15 +1501,8 @@ fn SheetApp(
         };
         if let Ok(Some(card)) = target.closest(".skill-entry, .skill-folder") {
             let name = card.get_attribute("data-skill-name").unwrap_or_default();
-            let rect = card.get_bounding_client_rect();
-            let relative = if rect.height() > 0.0 { (y - rect.top()) / rect.height() } else { 0.5 };
-            if relative <= 0.25 {
-                skill_drop_position.set(Some((name, false)));
-            } else if relative >= 0.75 {
-                skill_drop_position.set(Some((name, true)));
-            } else {
-                skill_drop_position.set(None);
-            }
+            let after = skill_drop_after(&card, y);
+            skill_drop_position.set(after.map(|after| (name, after)));
         } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
             skill_drop_position.set(skill_drop_position_from_list(&list, y as i32));
         } else {
@@ -1509,10 +1538,8 @@ fn SheetApp(
                         }
                     } else if let Ok(Some(card)) = target.closest(".skill-entry, .skill-folder") {
                         let target_name = card.get_attribute("data-skill-name").unwrap_or_default();
-                        let rect = card.get_bounding_client_rect();
-                        let relative = if rect.height() > 0.0 { (y - rect.top()) / rect.height() } else { 0.5 };
-                        if relative <= 0.25 || relative >= 0.75 {
-                            let after = relative >= 0.75;
+                        let after = skill_drop_after(&card, y);
+                        if let Some(after) = after {
                             let mut items = skill_items();
                             if reorder_skill_entry(&mut items, &payload, &target_name, after) {
                                 save_skill_items(items);
