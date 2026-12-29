@@ -471,7 +471,7 @@ fn skill_stable_rect_top(element: &web_sys::Element) -> f64 {
 }
 
 /// Define a inserção usando a geometria original do cartão.
-/// A faixa de antes/depois ocupa 40% de cada borda; o centro continua
+/// A faixa de antes/depois ocupa 43% de cada borda; o centro continua
 /// reservado para juntar habilidades em uma pasta.
 fn skill_drop_after(element: &web_sys::Element, pointer_y: f64) -> Option<bool> {
     let rect = element.get_bounding_client_rect();
@@ -489,15 +489,59 @@ fn skill_drop_after(element: &web_sys::Element, pointer_y: f64) -> Option<bool> 
     }
 }
 
-/// Identifica se o drag está sobre o espaço vazio da lista, e não sobre um cartão.
+/// Identifica o espaço vazio da lista sem confundir eventos que borbulham
+/// dos próprios cartões. O handler da lista também recebe dragover/drop dos
+/// filhos; por isso, a decisão é feita pela posição real do ponteiro.
 fn skill_list_is_drop_gap_target(ev: &web_sys::DragEvent) -> bool {
-    // O evento pode ter começado em um elemento interno do card; para
-    // identificar o handler da lista, precisamos verificar current_target.
-    ev.current_target()
+    let Some(list) = ev.current_target()
         .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-        .and_then(|target| target.get_attribute("class"))
-        .map(|classes| classes.split_whitespace().any(|class| class == "skill-item-list"))
-        .unwrap_or(false)
+    else {
+        return false;
+    };
+
+    let list_rect = list.get_bounding_client_rect();
+    let pointer_x = f64::from(ev.client_x());
+    let pointer_y = f64::from(ev.client_y());
+
+    if pointer_x < list_rect.left()
+        || pointer_x > list_rect.right()
+        || pointer_y < list_rect.top()
+        || pointer_y > list_rect.bottom()
+    {
+        return false;
+    }
+
+    let mut next = list.first_element_child();
+    while let Some(element) = next {
+        next = element.next_element_sibling();
+        if element.get_attribute("data-skill-name").is_none() {
+            continue;
+        }
+
+        let rect = element.get_bounding_client_rect();
+        let mut top = rect.top();
+        let mut bottom = rect.top() + rect.height();
+
+        // Quando o preview está ativo, a margem também faz parte da área
+        // visual do alvo. Evita que o handler da lista roube o evento
+        // enquanto o ponteiro ainda está sobre a área expandida do cartão.
+        if skill_element_has_class(&element, "skill-drop-before") {
+            top -= 19.0;
+        }
+        if skill_element_has_class(&element, "skill-drop-after") {
+            bottom += 19.0;
+        }
+
+        if pointer_x >= rect.left()
+            && pointer_x <= rect.right()
+            && pointer_y >= top
+            && pointer_y <= bottom
+        {
+            return false;
+        }
+    }
+
+    true
 }
 
 /// Encontra o ponto de inserção pelo centro vertical dos cartões da lista.
