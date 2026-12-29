@@ -250,6 +250,9 @@ pub(crate) fn Inventory(
     let pending_delete = RwSignal::new(None::<(u32, String)>);
     let dragged_item = RwSignal::new(None::<u32>);
     let drop_preview = RwSignal::new(None::<(u8, u8, u8, u8)>);
+    // Arrasto por pressão longa: só é ativado em telas com ponteiro de toque.
+    let touch_drag_candidate = RwSignal::new(None::<(u32, f64, f64, f64)>);
+    let touch_drag_active = RwSignal::new(false);
     let transparent_drag_image = RwSignal::new(None::<web_sys::Element>);
     let grid_ref = NodeRef::<leptos::html::Div>::new();
 
@@ -358,6 +361,84 @@ pub(crate) fn Inventory(
                     tabindex="0"
                     draggable="true"
                     on:click=move |_| selected_item.set(Some(item_id))
+                    on:touchstart=move |ev: web_sys::TouchEvent| {
+                        let coarse = web_sys::window()
+                            .and_then(|window| window.match_media("(pointer: coarse)").ok().flatten())
+                            .map(|media| media.matches())
+                            .unwrap_or(false);
+                        if !coarse { return; }
+                        if let Some(touch) = ev.touches().item(0) {
+                            touch_drag_candidate.set(Some((
+                                item_id,
+                                js_sys::Date::now(),
+                                f64::from(touch.client_x()),
+                                f64::from(touch.client_y()),
+                            )));
+                            touch_drag_active.set(false);
+                        }
+                    }
+                    on:touchmove=move |ev: web_sys::TouchEvent| {
+                        let Some((candidate_id, started, start_x, start_y)) = touch_drag_candidate.get_untracked() else {
+                            return;
+                        };
+                        let Some(touch) = ev.touches().item(0) else { return; };
+                        let x = f64::from(touch.client_x());
+                        let y = f64::from(touch.client_y());
+                        let elapsed = js_sys::Date::now() - started;
+                        let distance = ((x - start_x).powi(2) + (y - start_y).powi(2)).sqrt();
+                        if elapsed < 420.0 {
+                            if distance > 12.0 {
+                                touch_drag_candidate.set(None);
+                            }
+                            return;
+                        }
+                        ev.prevent_default();
+                        touch_drag_active.set(true);
+                        dragged_item.set(Some(candidate_id));
+                        let Some(grid) = grid_ref.get() else { return; };
+                        let grid: &web_sys::Element = grid.unchecked_ref();
+                        let current = sheet.get_untracked();
+                        let Some((width, height)) = current.inventory_items.iter()
+                            .find(|item| item.id == candidate_id)
+                            .map(|item| (item.width, item.height)) else { return; };
+                        let placement = inventory_coordinates_to_cell(
+                            grid, x, y, current.inventory_width, current.inventory_height
+                        ).and_then(|(cell_x, cell_y)| inventory_find_placement(
+                            &current.inventory_items, cell_x, cell_y, width, height,
+                            current.inventory_width, current.inventory_height, Some(candidate_id)
+                        ));
+                        drop_preview.set(placement.map(|(px, py)| (px, py, width, height)));
+                    }
+                    on:touchend=move |ev: web_sys::TouchEvent| {
+                        if touch_drag_active.get_untracked() {
+                            if let Some(touch) = ev.changed_touches().item(0) {
+                                if let Some(grid) = grid_ref.get() {
+                                    let grid: &web_sys::Element = grid.unchecked_ref();
+                                    let current = sheet.get_untracked();
+                                    if let Some((x, y)) = inventory_coordinates_to_cell(
+                                        grid,
+                                        f64::from(touch.client_x()),
+                                        f64::from(touch.client_y()),
+                                        current.inventory_width,
+                                        current.inventory_height,
+                                    ) {
+                                        move_inventory_item(sheet, item_id, x, y);
+                                    }
+                                }
+                            }
+                            ev.prevent_default();
+                        }
+                        touch_drag_candidate.set(None);
+                        touch_drag_active.set(false);
+                        dragged_item.set(None);
+                        drop_preview.set(None);
+                    }
+                    on:touchcancel=move |_| {
+                        touch_drag_candidate.set(None);
+                        touch_drag_active.set(false);
+                        dragged_item.set(None);
+                        drop_preview.set(None);
+                    }
                     on:dragstart=move |ev| {
                         dragged_item.set(Some(item_id));
                         drop_preview.set(None);
