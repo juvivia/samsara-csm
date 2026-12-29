@@ -537,6 +537,7 @@ fn SheetApp(
     let condition_search = RwSignal::new(String::new());
     let expanded_skill_folders = RwSignal::new(Vec::<String>::new());
     let editing_skills = RwSignal::new(Vec::<String>::new());
+    let skill_dragging = RwSignal::new(false);
     let portrait_url = RwSignal::new(None::<String>);
     let critical_portrait_url = RwSignal::new(None::<String>);
     let portrait_load_retry = RwSignal::new(false);
@@ -1583,6 +1584,7 @@ fn SheetApp(
                                                                 class="skill-folder-child"
                                                                 draggable="true"
                                                                 on:dragstart=move |ev: web_sys::DragEvent| {
+                                                                    skill_dragging.set(true);
                                                                     if let Some(data) = ev.data_transfer() {
                                                                         let payload = serde_json::to_string(&(
                                                                             "samsara-folder-child",
@@ -1593,6 +1595,7 @@ fn SheetApp(
                                                                         data.set_effect_allowed("move");
                                                                     }
                                                                 }
+                                                                on:dragend=move |_| skill_dragging.set(false)
                                                             >
                                                                 <div class="item-title skill-entry-heading">
                                                                     {if child_editing {
@@ -1707,7 +1710,25 @@ fn SheetApp(
     };
 
     view! {
-        <main class="shell" data-theme=move || selected_theme.get()>
+        <main class="shell" class:skill-drag-active=move || skill_dragging.get() data-theme=move || selected_theme.get()>
+            <div
+                class="skill-drag-gutter skill-drag-gutter-left"
+                aria-hidden="true"
+                on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
+                on:drop=move |ev: web_sys::DragEvent| {
+                    drop_skill_outside_folder(ev);
+                    skill_dragging.set(false);
+                }
+            ></div>
+            <div
+                class="skill-drag-gutter skill-drag-gutter-right"
+                aria-hidden="true"
+                on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
+                on:drop=move |ev: web_sys::DragEvent| {
+                    drop_skill_outside_folder(ev);
+                    skill_dragging.set(false);
+                }
+            ></div>
             <header class="topbar">
                 <div>
                     <img class="site-logo" src="logo.png" alt="SAMSARA" />
