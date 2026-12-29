@@ -564,6 +564,7 @@ fn SheetApp(
     let editing_skills = RwSignal::new(Vec::<String>::new());
     let skill_dragging = RwSignal::new(false);
     let skill_drop_position = RwSignal::new(None::<(String, bool)>);
+    let skill_reordering = RwSignal::new(false);
     let portrait_url = RwSignal::new(None::<String>);
     let critical_portrait_url = RwSignal::new(None::<String>);
     let portrait_load_retry = RwSignal::new(false);
@@ -1273,12 +1274,7 @@ fn SheetApp(
     };
 
     let update_skill_drop_position = move |target_name: String, ev: &web_sys::DragEvent| {
-        let is_reorder_drag = ev.data_transfer()
-            .and_then(|data| data.get_data("text/plain").ok())
-            .and_then(|payload| serde_json::from_str::<(String, String)>(&payload).ok())
-            .map(|(kind, _)| kind == "samsara-reorder")
-            .unwrap_or(false);
-        if is_reorder_drag {
+        if skill_reordering.get() {
             skill_drop_position.set(Some((target_name, skill_drop_after(ev))));
         }
     };
@@ -1399,9 +1395,13 @@ fn SheetApp(
                                             let payload = serde_json::to_string(&("samsara-reorder", entry_name_for_drag.clone())).unwrap_or_default();
                                             let _ = data.set_data("text/plain", &payload);
                                             data.set_effect_allowed("move");
+                                            skill_reordering.set(true);
                                         }
                                     }
-                                    on:dragend=move |_| skill_drop_position.set(None)
+                                    on:dragend=move |_| {
+                                        skill_reordering.set(false);
+                                        skill_drop_position.set(None);
+                                    }
                                     on:dragover=move |ev: web_sys::DragEvent| {
                                         ev.prevent_default();
                                         update_skill_drop_position(entry_name_for_drop.clone(), &ev);
@@ -1525,10 +1525,14 @@ fn SheetApp(
                                                 let payload = serde_json::to_string(&("samsara-reorder", folder_name_for_drag.clone())).unwrap_or_default();
                                                 let _ = data.set_data("text/plain", &payload);
                                                 data.set_effect_allowed("move");
+                                                skill_reordering.set(true);
                                             }
                                         }
                                     }
-                                    on:dragend=move |_| skill_drop_position.set(None)
+                                    on:dragend=move |_| {
+                                        skill_reordering.set(false);
+                                        skill_drop_position.set(None);
+                                    }
                                     on:dragover=move |ev: web_sys::DragEvent| {
                                         ev.prevent_default();
                                         update_skill_drop_position(folder_name_for_drop.clone(), &ev);
@@ -1666,6 +1670,7 @@ fn SheetApp(
                                                                 draggable="true"
                                                                 on:dragstart=move |ev: web_sys::DragEvent| {
                                                                     skill_dragging.set(true);
+                                                                    skill_reordering.set(false);
                                                                     if let Some(data) = ev.data_transfer() {
                                                                         let payload = serde_json::to_string(&(
                                                                             "samsara-folder-child",
@@ -1676,7 +1681,11 @@ fn SheetApp(
                                                                         data.set_effect_allowed("move");
                                                                     }
                                                                 }
-                                                                on:dragend=move |_| skill_dragging.set(false)
+                                                                on:dragend=move |_| {
+                                                                    skill_dragging.set(false);
+                                                                    skill_reordering.set(false);
+                                                                    skill_drop_position.set(None);
+                                                                }
                                                             >
                                                                 <div class="item-title skill-entry-heading">
                                                                     {if child_editing {
