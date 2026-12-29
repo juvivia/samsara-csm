@@ -1374,6 +1374,7 @@ fn SheetApp(
                     {items.into_iter().map(|entry| {
                         let entry_name = entry.name.clone();
                         let entry_name_for_drag = entry.name.clone();
+                        let entry_name_for_dragover = entry.name.clone();
                         let entry_name_for_drop = entry.name.clone();
                         let entry_name_for_indicator_before = entry.name.clone();
                         let entry_name_for_indicator_after = entry.name.clone();
@@ -1408,7 +1409,7 @@ fn SheetApp(
                                     }
                                     on:dragover=move |ev: web_sys::DragEvent| {
                                         ev.prevent_default();
-                                        update_skill_drop_position(entry_name_for_drop.clone(), &ev);
+                                        update_skill_drop_position(entry_name_for_dragover.clone(), &ev);
                                     }
                                     on:drop=move |ev: web_sys::DragEvent| drop_skill_on(entry_name_for_drop.clone(), ev)
                                 >
@@ -1505,6 +1506,7 @@ fn SheetApp(
                             }.into_any()
                         } else {
                             let folder_name_for_toggle = entry.name.clone();
+                            let folder_name_for_dragover = entry.name.clone();
                             let folder_name_for_drop = entry.name.clone();
                             let folder_name_for_drag = entry.name.clone();
                             let folder_name_for_indicator_before = entry.name.clone();
@@ -1537,7 +1539,7 @@ fn SheetApp(
                                     }
                                     on:dragover=move |ev: web_sys::DragEvent| {
                                         ev.prevent_default();
-                                        update_skill_drop_position(folder_name_for_drop.clone(), &ev);
+                                        update_skill_drop_position(folder_name_for_dragover.clone(), &ev);
                                     }
                                     on:drop=move |ev: web_sys::DragEvent| {
                                         ev.stop_propagation();
