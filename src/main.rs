@@ -442,14 +442,21 @@ fn reorder_skill_entry(items: &mut Vec<SkillEntry>, source_name: &str, target_na
     true
 }
 
-fn skill_drop_after(ev: &web_sys::DragEvent) -> bool {
+fn skill_drop_after(ev: &web_sys::DragEvent) -> Option<bool> {
     ev.current_target()
         .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-        .map(|element| {
+        .and_then(|element| {
             let rect = element.get_bounding_client_rect();
-            ev.client_y() as f64 >= rect.top() + rect.height() / 2.0
+            let relative_y = ev.client_y() as f64 - rect.top();
+            let edge_size = rect.height() * 0.25;
+            if relative_y <= edge_size {
+                Some(false)
+            } else if relative_y >= rect.height() - edge_size {
+                Some(true)
+            } else {
+                None
+            }
         })
-        .unwrap_or(false)
 }
 
 fn detach_skill_entry(items: &mut Vec<SkillEntry>, folder_name: &str, child_name: &str) -> bool {
@@ -1275,7 +1282,7 @@ fn SheetApp(
 
     let update_skill_drop_position = move |target_name: String, ev: &web_sys::DragEvent| {
         if skill_reordering.get() {
-            skill_drop_position.set(Some((target_name, skill_drop_after(ev))));
+            skill_drop_position.set(skill_drop_after(ev).map(|after| (target_name, after)));
         }
     };
 
@@ -1285,11 +1292,10 @@ fn SheetApp(
             .and_then(|data| data.get_data("text/plain").ok())
             .unwrap_or_default();
 
-        if let Ok((kind, source_name)) = serde_json::from_str::<(String, String)>(&payload) {
-            if kind == "samsara-reorder" {
-                let after = skill_drop_after(&ev);
+        if skill_reordering.get() {
+            if let Some(after) = skill_drop_after(&ev) {
                 let mut items = skill_items();
-                if reorder_skill_entry(&mut items, &source_name, &target_name, after) {
+                if reorder_skill_entry(&mut items, &payload, &target_name, after) {
                     save_skill_items(items);
                 }
                 skill_drop_position.set(None);
@@ -1392,8 +1398,7 @@ fn SheetApp(
                                     class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_after && *after).unwrap_or(false)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if let Some(data) = ev.data_transfer() {
-                                            let payload = serde_json::to_string(&("samsara-reorder", entry_name_for_drag.clone())).unwrap_or_default();
-                                            let _ = data.set_data("text/plain", &payload);
+                                            let _ = data.set_data("text/plain", &entry_name_for_drag);
                                             data.set_effect_allowed("move");
                                             skill_reordering.set(true);
                                         }
@@ -1522,8 +1527,7 @@ fn SheetApp(
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if !is_expanded {
                                             if let Some(data) = ev.data_transfer() {
-                                                let payload = serde_json::to_string(&("samsara-reorder", folder_name_for_drag.clone())).unwrap_or_default();
-                                                let _ = data.set_data("text/plain", &payload);
+                                                let _ = data.set_data("text/plain", &folder_name_for_drag);
                                                 data.set_effect_allowed("move");
                                                 skill_reordering.set(true);
                                             }
