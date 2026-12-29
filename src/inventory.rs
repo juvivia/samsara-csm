@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
+use wasm_bindgen::JsCast;
 
 /// Representa um item colocado no inventário.
 #[derive(Clone, Serialize, Deserialize)]
@@ -114,28 +115,33 @@ fn inventory_find_placement(
 
 fn move_inventory_item(sheet: RwSignal<crate::Sheet>, item_id: u32, x: u8, y: u8) {
     sheet.update(|s| {
-        let item_size = s
+        let Some((item_width, item_height)) = s
             .inventory_items
             .iter()
             .find(|item| item.id == item_id)
-            .map(|item| (item.width, item.height));
+            .map(|item| (item.width, item.height))
+        else {
+            return;
+        };
 
-        if let Some((item_width, item_height)) = item_size {
-            if let Some((new_x, new_y)) = inventory_find_placement(
-                &s.inventory_items,
-                x,
-                y,
-                item_width,
-                item_height,
-                s.inventory_width,
-                s.inventory_height,
-                Some(item_id),
-            ) {
-                if let Some(item) = s.inventory_items.iter_mut().find(|item| item.id == item_id) {
-                    item.x = new_x;
-                    item.y = new_y;
-                }
-            }
+        // Ao mover, respeita exatamente a célula calculada. Não procura
+        // silenciosamente outra posição se o destino estiver ocupado ou fora da grade.
+        if !inventory_can_place(
+            &s.inventory_items,
+            x,
+            y,
+            item_width,
+            item_height,
+            s.inventory_width,
+            s.inventory_height,
+            Some(item_id),
+        ) {
+            return;
+        }
+
+        if let Some(item) = s.inventory_items.iter_mut().find(|item| item.id == item_id) {
+            item.x = x;
+            item.y = y;
         }
     });
 }
@@ -197,6 +203,47 @@ fn coordinate_to_cell(
     position.clamp(0.0, f64::from(tracks.saturating_sub(1))) as u8
 }
 
+/// Converte um ponto da tela para a célula correspondente usando a geometria
+/// real da grade, incluindo bordas, padding e gaps do CSS.
+fn inventory_coordinates_to_cell(
+    grid: &web_sys::Element,
+    coordinate_x: f64,
+    coordinate_y: f64,
+    grid_width: u8,
+    grid_height: u8,
+) -> Option<(u8, u8)> {
+    let rect = grid.get_bounding_client_rect();
+    let window = web_sys::window()?;
+    let Ok(Some(style)) = window.get_computed_style(grid) else {
+        return None;
+    };
+
+    let x = coordinate_to_cell(
+        coordinate_x,
+        rect.left(),
+        rect.right(),
+        css_px(style.get_property_value("border-left-width").ok()),
+        css_px(style.get_property_value("padding-left").ok()),
+        css_px(style.get_property_value("padding-right").ok()),
+        css_px(style.get_property_value("border-right-width").ok()),
+        css_px(style.get_property_value("column-gap").ok()),
+        grid_width,
+    );
+    let y = coordinate_to_cell(
+        coordinate_y,
+        rect.top(),
+        rect.bottom(),
+        css_px(style.get_property_value("border-top-width").ok()),
+        css_px(style.get_property_value("padding-top").ok()),
+        css_px(style.get_property_value("padding-bottom").ok()),
+        css_px(style.get_property_value("border-bottom-width").ok()),
+        css_px(style.get_property_value("row-gap").ok()),
+        grid_height,
+    );
+
+    Some((x, y))
+}
+
 /// Componente principal do inventário.
 #[component]
 pub(crate) fn Inventory(
@@ -206,7 +253,7 @@ pub(crate) fn Inventory(
     let selected_size = RwSignal::new("1x1".to_string());
     let selected_item = RwSignal::new(None::<u32>);
     let pending_delete = RwSignal::new(None::<(u32, String)>);
-    let dragged_item = RwSignal::new(None::<u32>);
+    let dragged_item = RwSignal::new(None::<(u32, u8, u8)>);
     let grid_ref = NodeRef::<leptos::html::Div>::new();
 
     let grid_cells = move || {
@@ -313,8 +360,40 @@ pub(crate) fn Inventory(
                     tabindex="0"
                     draggable="true"
                     on:click=move |_| selected_item.set(Some(item_id))
-                    on:dragstart=move |ev| {
-                        dragged_item.set(Some(item_id));
+                    on:dragstart=move |ev: web_sys::DragEvent| {
+                        // Guarda quantas células separam o cursor do canto superior
+                        // esquerdo do item. Assim, itens de vários espaços não "saltam"
+                        // quando são soltos: o ponto agarrado acompanha o cursor.
+                        let anchor_offset = (|| {
+                            let grid = grid_ref.get()?;
+                            let grid: &web_sys::Element = grid.unchecked_ref();
+                            let item = ev.current_target()?.dyn_into::<web_sys::Element>().ok()?;
+                            let current = sheet.get_untracked();
+
+                            let pointer_cell = inventory_coordinates_to_cell(
+                                grid,
+                                f64::from(ev.client_x()),
+                                f64::from(ev.client_y()),
+                                current.inventory_width,
+                                current.inventory_height,
+                            )?;
+                            let item_rect = item.get_bounding_client_rect();
+                            let item_origin = inventory_coordinates_to_cell(
+                                grid,
+                                item_rect.left(),
+                                item_rect.top(),
+                                current.inventory_width,
+                                current.inventory_height,
+                            )?;
+
+                            Some((
+                                pointer_cell.0.saturating_sub(item_origin.0),
+                                pointer_cell.1.saturating_sub(item_origin.1),
+                            ))
+                        })()
+                        .unwrap_or((0, 0));
+
+                        dragged_item.set(Some((item_id, anchor_offset.0, anchor_offset.1)));
                         if let Some(data_transfer) = ev.data_transfer() {
                             let _ = data_transfer.set_effect_allowed("move");
                             let _ = data_transfer.set_data("text/plain", &item_id.to_string());
@@ -522,37 +601,31 @@ pub(crate) fn Inventory(
                     )
                 }
                 on:dragover=move |ev| ev.prevent_default()
-                on:drop=move |ev| {
+                on:drop=move |ev: web_sys::DragEvent| {
                     ev.prevent_default();
-                    let Some(item_id) = dragged_item.get_untracked() else { return; };
+                    let Some((item_id, anchor_x, anchor_y)) = dragged_item.get_untracked() else { return; };
                     let Some(element) = grid_ref.get() else { return; };
-                    let rect = element.get_bounding_client_rect();
-                    let Some(window) = web_sys::window() else { return; };
-                    let Ok(Some(style)) = window.get_computed_style(&element) else { return; };
+                    let element: &web_sys::Element = element.unchecked_ref();
                     let current = sheet.get_untracked();
-                    let x = coordinate_to_cell(
+
+                    let Some((pointer_x, pointer_y)) = inventory_coordinates_to_cell(
+                        element,
                         f64::from(ev.client_x()),
-                        rect.left(),
-                        rect.right(),
-                        css_px(style.get_property_value("border-left-width").ok()),
-                        css_px(style.get_property_value("padding-left").ok()),
-                        css_px(style.get_property_value("padding-right").ok()),
-                        css_px(style.get_property_value("border-right-width").ok()),
-                        css_px(style.get_property_value("column-gap").ok()),
-                        current.inventory_width,
-                    );
-                    let y = coordinate_to_cell(
                         f64::from(ev.client_y()),
-                        rect.top(),
-                        rect.bottom(),
-                        css_px(style.get_property_value("border-top-width").ok()),
-                        css_px(style.get_property_value("padding-top").ok()),
-                        css_px(style.get_property_value("padding-bottom").ok()),
-                        css_px(style.get_property_value("border-bottom-width").ok()),
-                        css_px(style.get_property_value("row-gap").ok()),
+                        current.inventory_width,
                         current.inventory_height,
-                    );
-                    move_inventory_item(sheet, item_id, x, y);
+                    ) else {
+                        return;
+                    };
+
+                    // Recalcula o canto superior esquerdo a partir do ponto do item
+                    // que foi agarrado no início do arrasto.
+                    if let (Some(x), Some(y)) = (
+                        pointer_x.checked_sub(anchor_x),
+                        pointer_y.checked_sub(anchor_y),
+                    ) {
+                        move_inventory_item(sheet, item_id, x, y);
+                    }
                     dragged_item.set(None);
                 }
             >
