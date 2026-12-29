@@ -1915,3 +1915,25 @@ input[type="number"]::-webkit-outer-spin-button {
     }
 }
 
+/* Áreas laterais invisíveis para soltar habilidades fora de pastas. */
+.skill-drag-gutter {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    width: max(0px, calc((100vw - 864px) / 2));
+    z-index: 1000;
+    pointer-events: none;
+}
+
+.skill-drag-gutter-left {
+    left: 0;
+}
+
+.skill-drag-gutter-right {
+    right: 0;
+}
+
+.shell.skill-drag-active .skill-drag-gutter {
+    pointer-events: auto;
+}
+
