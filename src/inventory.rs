@@ -115,33 +115,28 @@ fn inventory_find_placement(
 
 fn move_inventory_item(sheet: RwSignal<crate::Sheet>, item_id: u32, x: u8, y: u8) {
     sheet.update(|s| {
-        let Some((item_width, item_height)) = s
+        let item_size = s
             .inventory_items
             .iter()
             .find(|item| item.id == item_id)
-            .map(|item| (item.width, item.height))
-        else {
-            return;
-        };
+            .map(|item| (item.width, item.height));
 
-        // Ao mover, respeita exatamente a célula calculada. Não procura
-        // silenciosamente outra posição se o destino estiver ocupado ou fora da grade.
-        if !inventory_can_place(
-            &s.inventory_items,
-            x,
-            y,
-            item_width,
-            item_height,
-            s.inventory_width,
-            s.inventory_height,
-            Some(item_id),
-        ) {
-            return;
-        }
-
-        if let Some(item) = s.inventory_items.iter_mut().find(|item| item.id == item_id) {
-            item.x = x;
-            item.y = y;
+        if let Some((item_width, item_height)) = item_size {
+            if let Some((new_x, new_y)) = inventory_find_placement(
+                &s.inventory_items,
+                x,
+                y,
+                item_width,
+                item_height,
+                s.inventory_width,
+                s.inventory_height,
+                Some(item_id),
+            ) {
+                if let Some(item) = s.inventory_items.iter_mut().find(|item| item.id == item_id) {
+                    item.x = new_x;
+                    item.y = new_y;
+                }
+            }
         }
     });
 }
@@ -253,7 +248,8 @@ pub(crate) fn Inventory(
     let selected_size = RwSignal::new("1x1".to_string());
     let selected_item = RwSignal::new(None::<u32>);
     let pending_delete = RwSignal::new(None::<(u32, String)>);
-    let dragged_item = RwSignal::new(None::<(u32, u8, u8)>);
+    let dragged_item = RwSignal::new(None::<u32>);
+    let drop_preview = RwSignal::new(None::<(u8, u8, u8, u8)>);
     let grid_ref = NodeRef::<leptos::html::Div>::new();
 
     let grid_cells = move || {
@@ -354,52 +350,25 @@ pub(crate) fn Inventory(
                 <div
                     class="inventory-item"
                     class:inventory-item-selected=move || selected_item.get() == Some(item_id)
+                    class:inventory-item-dragging=move || dragged_item.get() == Some(item_id)
                     style=style
                     title=title
                     role="button"
                     tabindex="0"
                     draggable="true"
                     on:click=move |_| selected_item.set(Some(item_id))
-                    on:dragstart=move |ev: web_sys::DragEvent| {
-                        // Guarda quantas células separam o cursor do canto superior
-                        // esquerdo do item. Assim, itens de vários espaços não "saltam"
-                        // quando são soltos: o ponto agarrado acompanha o cursor.
-                        let anchor_offset = (|| {
-                            let grid = grid_ref.get()?;
-                            let grid: &web_sys::Element = grid.unchecked_ref();
-                            let item = ev.current_target()?.dyn_into::<web_sys::Element>().ok()?;
-                            let current = sheet.get_untracked();
-
-                            let pointer_cell = inventory_coordinates_to_cell(
-                                grid,
-                                f64::from(ev.client_x()),
-                                f64::from(ev.client_y()),
-                                current.inventory_width,
-                                current.inventory_height,
-                            )?;
-                            let item_rect = item.get_bounding_client_rect();
-                            let item_origin = inventory_coordinates_to_cell(
-                                grid,
-                                item_rect.left(),
-                                item_rect.top(),
-                                current.inventory_width,
-                                current.inventory_height,
-                            )?;
-
-                            Some((
-                                pointer_cell.0.saturating_sub(item_origin.0),
-                                pointer_cell.1.saturating_sub(item_origin.1),
-                            ))
-                        })()
-                        .unwrap_or((0, 0));
-
-                        dragged_item.set(Some((item_id, anchor_offset.0, anchor_offset.1)));
+                    on:dragstart=move |ev| {
+                        dragged_item.set(Some(item_id));
+                        drop_preview.set(None);
                         if let Some(data_transfer) = ev.data_transfer() {
                             let _ = data_transfer.set_effect_allowed("move");
                             let _ = data_transfer.set_data("text/plain", &item_id.to_string());
                         }
                     }
-                    on:dragend=move |_| dragged_item.set(None)
+                    on:dragend=move |_| {
+                        dragged_item.set(None);
+                        drop_preview.set(None);
+                    }
                 >
                     {label}
                     <Show when=move || selected_item.get() == Some(item_id) && item_width != item_height>
@@ -600,37 +569,90 @@ pub(crate) fn Inventory(
                         current.inventory_height
                     )
                 }
-                on:dragover=move |ev| ev.prevent_default()
-                on:drop=move |ev: web_sys::DragEvent| {
+                on:dragover=move |ev: web_sys::DragEvent| {
                     ev.prevent_default();
-                    let Some((item_id, anchor_x, anchor_y)) = dragged_item.get_untracked() else { return; };
+
+                    let Some(item_id) = dragged_item.get_untracked() else {
+                        drop_preview.set(None);
+                        return;
+                    };
                     let Some(element) = grid_ref.get() else { return; };
                     let element: &web_sys::Element = element.unchecked_ref();
                     let current = sheet.get_untracked();
+                    let Some((item_width, item_height)) = current
+                        .inventory_items
+                        .iter()
+                        .find(|item| item.id == item_id)
+                        .map(|item| (item.width, item.height))
+                    else {
+                        drop_preview.set(None);
+                        return;
+                    };
 
-                    let Some((pointer_x, pointer_y)) = inventory_coordinates_to_cell(
+                    // A prévia usa exatamente a mesma busca de encaixe do drop.
+                    // Assim, ela mostra a posição que será aplicada ao soltar.
+                    let placement = inventory_coordinates_to_cell(
                         element,
                         f64::from(ev.client_x()),
                         f64::from(ev.client_y()),
                         current.inventory_width,
                         current.inventory_height,
-                    ) else {
-                        return;
-                    };
+                    )
+                    .and_then(|(x, y)| {
+                        inventory_find_placement(
+                            &current.inventory_items,
+                            x,
+                            y,
+                            item_width,
+                            item_height,
+                            current.inventory_width,
+                            current.inventory_height,
+                            Some(item_id),
+                        )
+                    });
 
-                    // Recalcula o canto superior esquerdo a partir do ponto do item
-                    // que foi agarrado no início do arrasto.
-                    if let (Some(x), Some(y)) = (
-                        pointer_x.checked_sub(anchor_x),
-                        pointer_y.checked_sub(anchor_y),
+                    drop_preview.set(
+                        placement.map(|(x, y)| (x, y, item_width, item_height))
+                    );
+                }
+                on:drop=move |ev: web_sys::DragEvent| {
+                    ev.prevent_default();
+                    let Some(item_id) = dragged_item.get_untracked() else { return; };
+                    let Some(element) = grid_ref.get() else { return; };
+                    let element: &web_sys::Element = element.unchecked_ref();
+                    let current = sheet.get_untracked();
+
+                    if let Some((x, y)) = inventory_coordinates_to_cell(
+                        element,
+                        f64::from(ev.client_x()),
+                        f64::from(ev.client_y()),
+                        current.inventory_width,
+                        current.inventory_height,
                     ) {
+                        // Mantém o comportamento original de encaixe. A prévia
+                        // apenas antecipa o destino calculado por esta mesma regra.
                         move_inventory_item(sheet, item_id, x, y);
                     }
+
                     dragged_item.set(None);
+                    drop_preview.set(None);
                 }
             >
                 {grid_cells}
                 {placed_items}
+                {move || drop_preview.get().map(|(x, y, width, height)| view! {
+                    <div
+                        class="inventory-drop-preview"
+                        style=format!(
+                            "grid-column: {} / span {}; grid-row: {} / span {};",
+                            x + 1,
+                            width,
+                            y + 1,
+                            height
+                        )
+                        aria-hidden="true"
+                    ></div>
+                })}
             </div>
             </div>
 
