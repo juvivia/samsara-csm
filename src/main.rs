@@ -1316,11 +1316,7 @@ fn SheetApp(
             .into_any()
         } else {
             view! {
-                <div
-                    class="item-list skill-item-list"
-                    on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
-                    on:drop=move |ev: web_sys::DragEvent| drop_skill_outside_folder(ev)
-                >
+                <div class="item-list skill-item-list">
                     {items.into_iter().map(|entry| {
                         let entry_name = entry.name.clone();
                         let entry_name_for_drag = entry.name.clone();
@@ -3024,7 +3020,11 @@ fn SheetApp(
                         <button type="button" class="skill-add" on:click=submit_skill>
                             {move || if skill_form_open.get() { "Salvar" } else { "Adicionar" }}
                         </button>
-                        <div class="skill-list">{render_skill_list}</div>
+                        <div
+                            class="skill-list"
+                            on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
+                            on:drop=move |ev: web_sys::DragEvent| drop_skill_outside_folder(ev)
+                        >{render_skill_list}</div>
                     </div>
 
 
