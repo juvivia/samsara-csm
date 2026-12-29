@@ -427,6 +427,31 @@ fn remove_skill_entry(items: &mut Vec<SkillEntry>, name: &str) -> bool {
     false
 }
 
+fn reorder_skill_entry(items: &mut Vec<SkillEntry>, source_name: &str, target_name: &str, after: bool) -> bool {
+    if source_name == target_name { return false; }
+    let Some(source_index) = items.iter().position(|item| item.name == source_name) else {
+        return false;
+    };
+    let source = items.remove(source_index);
+    let Some(target_index) = items.iter().position(|item| item.name == target_name) else {
+        items.insert(source_index.min(items.len()), source);
+        return false;
+    };
+    let insert_index = target_index + usize::from(after);
+    items.insert(insert_index, source);
+    true
+}
+
+fn skill_drop_after(ev: &web_sys::DragEvent) -> bool {
+    ev.current_target()
+        .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        .map(|element| {
+            let rect = element.get_bounding_client_rect();
+            ev.client_y() as f64 >= rect.top() + rect.height() / 2.0
+        })
+        .unwrap_or(false)
+}
+
 fn detach_skill_entry(items: &mut Vec<SkillEntry>, folder_name: &str, child_name: &str) -> bool {
     let Some(folder_index) = items.iter().position(|item| item.name == folder_name && !item.children.is_empty()) else {
         return false;
@@ -538,6 +563,7 @@ fn SheetApp(
     let expanded_skill_folders = RwSignal::new(Vec::<String>::new());
     let editing_skills = RwSignal::new(Vec::<String>::new());
     let skill_dragging = RwSignal::new(false);
+    let skill_drop_position = RwSignal::new(None::<(String, bool)>);
     let portrait_url = RwSignal::new(None::<String>);
     let critical_portrait_url = RwSignal::new(None::<String>);
     let portrait_load_retry = RwSignal::new(false);
@@ -1246,11 +1272,36 @@ fn SheetApp(
         save_skill_items(items);
     };
 
+    let update_skill_drop_position = move |target_name: String, ev: &web_sys::DragEvent| {
+        let is_reorder_drag = ev.data_transfer()
+            .and_then(|data| data.get_data("text/plain").ok())
+            .and_then(|payload| serde_json::from_str::<(String, String)>(&payload).ok())
+            .map(|(kind, _)| kind == "samsara-reorder")
+            .unwrap_or(false);
+        if is_reorder_drag {
+            skill_drop_position.set(Some((target_name, skill_drop_after(ev))));
+        }
+    };
+
     let drop_skill_on = move |target_name: String, ev: web_sys::DragEvent| {
         ev.prevent_default();
-        let source_name = ev.data_transfer()
+        let payload = ev.data_transfer()
             .and_then(|data| data.get_data("text/plain").ok())
             .unwrap_or_default();
+
+        if let Ok((kind, source_name)) = serde_json::from_str::<(String, String)>(&payload) {
+            if kind == "samsara-reorder" {
+                let after = skill_drop_after(&ev);
+                let mut items = skill_items();
+                if reorder_skill_entry(&mut items, &source_name, &target_name, after) {
+                    save_skill_items(items);
+                }
+                skill_drop_position.set(None);
+                return;
+            }
+        }
+
+        let source_name = payload;
         if source_name.is_empty() || source_name == target_name {
             return;
         }
@@ -1322,6 +1373,9 @@ fn SheetApp(
                         let entry_name = entry.name.clone();
                         let entry_name_for_drag = entry.name.clone();
                         let entry_name_for_drop = entry.name.clone();
+                        let entry_name_for_drag_end = entry.name.clone();
+                        let entry_name_for_indicator_before = entry.name.clone();
+                        let entry_name_for_indicator_after = entry.name.clone();
                         let entry_name_for_remove = entry.name.clone();
                         let entry_name_for_edit = entry.name.clone();
                         let entry_name_for_save = entry.name.clone();
@@ -1338,13 +1392,20 @@ fn SheetApp(
                                 <div
                                     class="item skill-entry"
                                     draggable="true"
+                                    class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_before && !*after).unwrap_or(false)
+                                    class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_after && *after).unwrap_or(false)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if let Some(data) = ev.data_transfer() {
-                                            let _ = data.set_data("text/plain", &entry_name_for_drag);
+                                            let payload = serde_json::to_string(&("samsara-reorder", entry_name_for_drag.clone())).unwrap_or_default();
+                                            let _ = data.set_data("text/plain", &payload);
                                             data.set_effect_allowed("move");
                                         }
                                     }
-                                    on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
+                                    on:dragend=move |_| skill_drop_position.set(None)
+                                    on:dragover=move |ev: web_sys::DragEvent| {
+                                        ev.prevent_default();
+                                        update_skill_drop_position(entry_name_for_drop.clone(), &ev);
+                                    }
                                     on:drop=move |ev: web_sys::DragEvent| drop_skill_on(entry_name_for_drop.clone(), ev)
                                 >
                                     <div class="item-title skill-entry-heading">
@@ -1441,6 +1502,10 @@ fn SheetApp(
                         } else {
                             let folder_name_for_toggle = entry.name.clone();
                             let folder_name_for_drop = entry.name.clone();
+                            let folder_name_for_drag = entry.name.clone();
+                            let folder_name_for_drag_end = entry.name.clone();
+                            let folder_name_for_indicator_before = entry.name.clone();
+                            let folder_name_for_indicator_after = entry.name.clone();
                             let folder_name_for_description = entry.name.clone();
                             let folder_name_for_rename = entry.name.clone();
                             let folder_name_for_remove = entry.name.clone();
@@ -1451,7 +1516,23 @@ fn SheetApp(
                             view! {
                                 <div
                                     class="item skill-folder"
-                                    on:dragover=|ev: web_sys::DragEvent| ev.prevent_default()
+                                    draggable=(!is_expanded).to_string()
+                                    class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_before && !*after).unwrap_or(false)
+                                    class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_after && *after).unwrap_or(false)
+                                    on:dragstart=move |ev: web_sys::DragEvent| {
+                                        if !is_expanded {
+                                            if let Some(data) = ev.data_transfer() {
+                                                let payload = serde_json::to_string(&("samsara-reorder", folder_name_for_drag.clone())).unwrap_or_default();
+                                                let _ = data.set_data("text/plain", &payload);
+                                                data.set_effect_allowed("move");
+                                            }
+                                        }
+                                    }
+                                    on:dragend=move |_| skill_drop_position.set(None)
+                                    on:dragover=move |ev: web_sys::DragEvent| {
+                                        ev.prevent_default();
+                                        update_skill_drop_position(folder_name_for_drop.clone(), &ev);
+                                    }
                                     on:drop=move |ev: web_sys::DragEvent| {
                                         ev.stop_propagation();
                                         drop_skill_on(folder_name_for_drop.clone(), ev);
