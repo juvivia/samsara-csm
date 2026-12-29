@@ -250,6 +250,7 @@ pub(crate) fn Inventory(
     let pending_delete = RwSignal::new(None::<(u32, String)>);
     let dragged_item = RwSignal::new(None::<u32>);
     let drop_preview = RwSignal::new(None::<(u8, u8, u8, u8)>);
+    let transparent_drag_image = RwSignal::new(None::<web_sys::Element>);
     let grid_ref = NodeRef::<leptos::html::Div>::new();
 
     let grid_cells = move || {
@@ -360,9 +361,30 @@ pub(crate) fn Inventory(
                     on:dragstart=move |ev| {
                         dragged_item.set(Some(item_id));
                         drop_preview.set(None);
+
                         if let Some(data_transfer) = ev.data_transfer() {
                             let _ = data_transfer.set_effect_allowed("move");
                             let _ = data_transfer.set_data("text/plain", &item_id.to_string());
+
+                            // Substitui o "fantasma" padrão do navegador por um
+                            // elemento transparente de 1×1. A prévia da grade fica
+                            // sendo o único indicador visual do destino.
+                            let image = transparent_drag_image.get_untracked().or_else(|| {
+                                let document = web_sys::window()?.document()?;
+                                let image = document.create_element("div").ok()?;
+                                let _ = image.set_attribute(
+                                    "style",
+                                    "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;margin:0;border:0;background:transparent;opacity:0;pointer-events:none;overflow:hidden;",
+                                );
+                                let body = document.body()?;
+                                body.append_child(&image).ok()?;
+                                transparent_drag_image.set(Some(image.clone()));
+                                Some(image)
+                            });
+
+                            if let Some(image) = image {
+                                let _ = data_transfer.set_drag_image(&image, 0, 0);
+                            }
                         }
                     }
                     on:dragend=move |_| {
