@@ -1937,3 +1937,20 @@ input[type="number"]::-webkit-outer-spin-button {
     pointer-events: auto;
 }
 
+/* Espaço de encaixe durante a reorganização das habilidades. */
+.skill-item-list > .skill-drop-before {
+    margin-top: 9px;
+}
+
+.skill-item-list > .skill-drop-after {
+    margin-bottom: 9px;
+}
+
+.skill-item-list > .item[draggable="true"] {
+    transition: margin 130ms ease;
+}
+
+.skill-folder[draggable="false"] {
+    cursor: default;
+}
+
