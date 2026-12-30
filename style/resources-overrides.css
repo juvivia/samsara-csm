@@ -2034,3 +2034,71 @@ input[type="number"]::-webkit-outer-spin-button {
         transition: none;
     }
 }
+
+
+/* Divisão animada do espaço entre duas habilidades durante o drag. */
+.skill-item-list > .skill-drop-split-up::after,
+.skill-item-list > .skill-drop-split-down::before {
+    content: "";
+    position: absolute;
+    z-index: 6;
+    left: 14px;
+    right: 14px;
+    height: 3px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--theme-c-b4d1c2);
+    box-shadow:
+        0 0 5px color-mix(in srgb, var(--theme-c-b4d1c2) 85%, transparent),
+        0 0 14px color-mix(in srgb, var(--theme-c-b4d1c2) 48%, transparent);
+    opacity: .95;
+    pointer-events: none;
+}
+
+.skill-item-list > .skill-drop-split-up::after {
+    bottom: -2px;
+    transform-origin: center;
+    animation: skill-gap-split-upper 230ms cubic-bezier(.18, .72, .25, 1) both;
+}
+
+.skill-item-list > .skill-drop-split-down::before {
+    top: -2px;
+    transform-origin: center;
+    animation: skill-gap-split-lower 230ms cubic-bezier(.18, .72, .25, 1) both;
+}
+
+@keyframes skill-gap-split-upper {
+    from {
+        opacity: 0;
+        transform: translateY(4px) scaleX(.12);
+    }
+    to {
+        opacity: .95;
+        transform: translateY(-2px) scaleX(1);
+    }
+}
+
+@keyframes skill-gap-split-lower {
+    from {
+        opacity: 0;
+        transform: translateY(-4px) scaleX(.12);
+    }
+    to {
+        opacity: .95;
+        transform: translateY(2px) scaleX(1);
+    }
+}
+
+.skill-item-list > .skill-drop-split-up,
+.skill-item-list > .skill-drop-split-down {
+    border-color: color-mix(in srgb, var(--theme-c-b4d1c2) 58%, var(--theme-c-364047));
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .skill-item-list > .skill-drop-split-up::after,
+    .skill-item-list > .skill-drop-split-down::before {
+        animation: none;
+        transform: none;
+    }
+}
