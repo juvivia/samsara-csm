@@ -2012,5 +2012,22 @@ input[type="number"]::-webkit-outer-spin-button {
 .skill-item-list > .skill-drop-before::before,
 .skill-item-list > .skill-drop-after::after {
     height: 10px;
-    transition: opacity 320ms ease, transform 320ms ease;
+    border-style: solid;
+    opacity: .72;
+    box-shadow: 0 0 12px color-mix(in srgb, var(--theme-c-b4d1c2) 35%, transparent);
+    animation: skill-drop-indicator-in 180ms ease-out both;
+}
+
+@keyframes skill-drop-indicator-in {
+    from { opacity: 0; transform: scaleX(.72); }
+    to { opacity: .72; transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .skill-item-list > .item[draggable="true"],
+    .skill-item-list > .skill-drop-before::before,
+    .skill-item-list > .skill-drop-after::after {
+        animation: none;
+        transition: none;
+    }
 }

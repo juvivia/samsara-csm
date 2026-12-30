@@ -448,26 +448,39 @@ fn skill_element_has_class(element: &web_sys::Element, class_name: &str) -> bool
         .unwrap_or(false)
 }
 
+fn skill_preview_margin(element: &web_sys::Element, property: &str) -> f64 {
+    web_sys::window()
+        .and_then(|window| window.get_computed_style(element).ok().flatten())
+        .and_then(|style| style.get_property_value(property).ok())
+        .and_then(|value| value.trim_end_matches("px").parse().ok())
+        .unwrap_or(0.0)
+}
+
 /// Recupera a posição vertical original do cartão, desconsiderando o espaço
-/// temporário criado pelo indicador de inserção.
+/// temporário criado pelo indicador de inserção. Lê a margem calculada para
+/// acompanhar também a animação, em vez de assumir um valor fixo.
 fn skill_stable_rect_top(element: &web_sys::Element) -> f64 {
-    let own_before_space = skill_element_has_class(element, "skill-drop-before");
-    let mut inherited_space = false;
+    let own_before_space = if skill_element_has_class(element, "skill-drop-before") {
+        skill_preview_margin(element, "margin-top")
+    } else {
+        0.0
+    };
+    let mut inherited_space = 0.0;
     let mut previous = element.previous_element_sibling();
 
     while let Some(sibling) = previous {
-        if skill_element_has_class(&sibling, "skill-drop-before")
-            || skill_element_has_class(&sibling, "skill-drop-after")
-        {
-            inherited_space = true;
-            break;
+        if skill_element_has_class(&sibling, "skill-drop-before") {
+            inherited_space += skill_preview_margin(&sibling, "margin-top");
+        }
+        if skill_element_has_class(&sibling, "skill-drop-after") {
+            inherited_space += skill_preview_margin(&sibling, "margin-bottom");
         }
         previous = sibling.previous_element_sibling();
     }
 
     element.get_bounding_client_rect().top()
-        - if own_before_space { 15.0 } else { 0.0 }
-        - if inherited_space { 15.0 } else { 0.0 }
+        - own_before_space
+        - inherited_space
 }
 
 /// Define a inserção usando a geometria original do cartão.
@@ -526,10 +539,10 @@ fn skill_list_is_drop_gap_target(ev: &web_sys::DragEvent) -> bool {
         // visual do alvo. Evita que o handler da lista roube o evento
         // enquanto o ponteiro ainda está sobre a área expandida do cartão.
         if skill_element_has_class(&element, "skill-drop-before") {
-            top -= 19.0;
+            top -= skill_preview_margin(&element, "margin-top");
         }
         if skill_element_has_class(&element, "skill-drop-after") {
-            bottom += 19.0;
+            bottom += skill_preview_margin(&element, "margin-bottom");
         }
 
         if pointer_x >= rect.left()
