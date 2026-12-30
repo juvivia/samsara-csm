@@ -554,6 +554,7 @@ enum SkillDropPreview {
     Before(String),
     After(String),
     Merge(String),
+    Split(String, String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -626,7 +627,7 @@ fn skill_drop_position_from_list(
     pointer_y: i32,
 ) -> Option<SkillDropPreview> {
     let mut next = list.first_element_child();
-    let mut last_name = None;
+    let mut previous: Option<(String, f64)> = None;
 
     while let Some(element) = next {
         next = element.next_element_sibling();
@@ -634,15 +635,25 @@ fn skill_drop_position_from_list(
             continue;
         };
         let rect = element.get_bounding_client_rect();
+        let top = rect.top();
+        let bottom = top + rect.height();
+        let y = f64::from(pointer_y);
 
-        if f64::from(pointer_y) < rect.top() + rect.height() / 2.0 {
+        // No vão real entre dois cards, ativa o preview de divisão.
+        if let Some((previous_name, previous_bottom)) = previous.as_ref() {
+            if y >= *previous_bottom && y <= top {
+                return Some(SkillDropPreview::Split(previous_name.clone(), name));
+            }
+        }
+
+        if y < top + rect.height() / 2.0 {
             return Some(SkillDropPreview::Before(name));
         }
 
-        last_name = Some(name);
+        previous = Some((name, bottom));
     }
 
-    last_name.map(SkillDropPreview::After)
+    previous.map(|(name, _)| SkillDropPreview::After(name))
 }
 
 fn detach_skill_entry(items: &mut Vec<SkillEntry>, folder_name: &str, child_name: &str) -> bool {
@@ -1615,12 +1626,16 @@ fn SheetApp(
 
         let source_name = skill_drag_source.get_untracked().unwrap_or_default();
         let preview = skill_drop_position_from_list(&list, ev.client_y()).filter(|target| {
-            let target_name = match target {
+            match target {
                 SkillDropPreview::Before(name)
                 | SkillDropPreview::After(name)
-                | SkillDropPreview::Merge(name) => name,
-            };
-            !source_name.is_empty() && target_name != &source_name
+                | SkillDropPreview::Merge(name) => !source_name.is_empty() && name != &source_name,
+                SkillDropPreview::Split(previous, next) => {
+                    !source_name.is_empty()
+                        && previous != &source_name
+                        && next != &source_name
+                }
+            }
         });
         skill_drop_position.set(preview);
     };
@@ -1639,6 +1654,7 @@ fn SheetApp(
             let insertion = match skill_drop_position.get_untracked() {
                 Some(SkillDropPreview::Before(name)) => Some((name, false)),
                 Some(SkillDropPreview::After(name)) => Some((name, true)),
+                Some(SkillDropPreview::Split(_, next)) => Some((next, false)),
                 _ => None,
             };
             if let Some((target_name, after)) = insertion {
@@ -1802,12 +1818,14 @@ fn SheetApp(
             }
         } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
             let preview = skill_drop_position_from_list(&list, y as i32).filter(|target| {
-                let target_name = match target {
+                match target {
                     SkillDropPreview::Before(name)
                     | SkillDropPreview::After(name)
-                    | SkillDropPreview::Merge(name) => name,
-                };
-                target_name != &payload
+                    | SkillDropPreview::Merge(name) => name != &payload,
+                    SkillDropPreview::Split(previous, next) => {
+                        previous != &payload && next != &payload
+                    }
+                }
             });
             skill_drop_position.set(preview);
         } else {
@@ -1880,6 +1898,7 @@ fn SheetApp(
                         let target = match insertion {
                             Some(SkillDropPreview::Before(name)) => Some((name, false)),
                             Some(SkillDropPreview::After(name)) => Some((name, true)),
+                            Some(SkillDropPreview::Split(_, next)) => Some((next, false)),
                             _ => None,
                         };
                         if let Some((target_name, after)) = target {
@@ -1936,6 +1955,8 @@ fn SheetApp(
                         let entry_name_for_indicator_before = entry.name.clone();
                         let entry_name_for_indicator_after = entry.name.clone();
                         let entry_name_for_indicator_merge = entry.name.clone();
+                        let entry_name_for_split_up = entry.name.clone();
+                        let entry_name_for_split_down = entry.name.clone();
                         let entry_name_for_remove = entry.name.clone();
                         let entry_name_for_edit = entry.name.clone();
                         let entry_name_for_save = entry.name.clone();
@@ -1971,6 +1992,8 @@ fn SheetApp(
                                     class:skill-drop-before=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Before(name)) if name == &entry_name_for_indicator_before)
                                     class:skill-drop-after=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::After(name)) if name == &entry_name_for_indicator_after)
                                     class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &entry_name_for_indicator_merge)
+                                    class:skill-drop-split-up=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Split(previous, _)) if previous == &entry_name_for_split_up)
+                                    class:skill-drop-split-down=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Split(_, next)) if next == &entry_name_for_split_down)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if let Some(data) = ev.data_transfer() {
                                             let _ = data.set_data("text/plain", &entry_name_for_drag);
@@ -2089,6 +2112,8 @@ fn SheetApp(
                             let folder_name_for_indicator_before = entry.name.clone();
                             let folder_name_for_indicator_after = entry.name.clone();
                             let folder_name_for_indicator_merge = entry.name.clone();
+                            let folder_name_for_split_up = entry.name.clone();
+                            let folder_name_for_split_down = entry.name.clone();
                             let folder_name_for_description = entry.name.clone();
                             let folder_name_for_rename = entry.name.clone();
                             let folder_name_for_remove = entry.name.clone();
@@ -2124,6 +2149,8 @@ fn SheetApp(
                                     class:skill-drop-before=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Before(name)) if name == &folder_name_for_indicator_before)
                                     class:skill-drop-after=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::After(name)) if name == &folder_name_for_indicator_after)
                                     class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &folder_name_for_indicator_merge)
+                                    class:skill-drop-split-up=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Split(previous, _)) if previous == &folder_name_for_split_up)
+                                    class:skill-drop-split-down=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Split(_, next)) if next == &folder_name_for_split_down)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if !is_expanded {
                                             if let Some(data) = ev.data_transfer() {
