@@ -1937,96 +1937,100 @@ input[type="number"]::-webkit-outer-spin-button {
     pointer-events: auto;
 }
 
-/* Prévia de encaixe e espaço ampliado durante a reorganização das habilidades. */
-.skill-item-list > .skill-drop-before,
-.skill-item-list > .skill-drop-after {
-    position: relative;
-}
-
-.skill-item-list > .skill-drop-before {
-    margin-top: 15px;
-}
-
-.skill-item-list > .skill-drop-after {
-    margin-bottom: 15px;
-}
-
-.skill-item-list > .skill-drop-before::before,
-.skill-item-list > .skill-drop-after::after {
-    content: "";
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    height: 8px;
-    border: 1px dashed var(--theme-c-b4d1c2);
-    border-radius: 6px;
-    background: var(--theme-c-b4d1c2);
-    opacity: .28;
-    pointer-events: none;
-}
-
-.skill-item-list > .skill-drop-before::before {
-    top: -16px;
-}
-
-.skill-item-list > .skill-drop-after::after {
-    bottom: -16px;
-}
-
-.skill-item-list > .item[draggable="true"] {
-    transition: margin 160ms ease;
-}
-
+/* Preview e animações reconstruídos para a reorganização de habilidades.
+   Os indicadores são overlays: não alteram margens nem a geometria dos cards. */
 .skill-folder[draggable="false"] {
     cursor: default;
 }
 
-
-
-/* Habilidades: transições mais calmas e área de inserção mais tolerante. */
-.skill-entry,
-.skill-folder,
-.skill-folder-child {
+.skill-item-list > .skill-entry,
+.skill-item-list > .skill-folder {
+    position: relative;
     transition:
-        border-color 320ms cubic-bezier(.2, .7, .2, 1),
-        background-color 320ms cubic-bezier(.2, .7, .2, 1),
-        transform 320ms cubic-bezier(.2, .7, .2, 1),
-        box-shadow 320ms cubic-bezier(.2, .7, .2, 1);
+        border-color 210ms cubic-bezier(.2, .7, .2, 1),
+        background-color 210ms cubic-bezier(.2, .7, .2, 1),
+        box-shadow 210ms cubic-bezier(.2, .7, .2, 1);
 }
 
-.skill-item-list > .item[draggable="true"] {
+/* Inserção: uma linha luminosa aparece exatamente antes/depois do card. */
+.skill-item-list > .skill-drop-before::before,
+.skill-item-list > .skill-drop-after::after {
+    content: "";
+    position: absolute;
+    z-index: 5;
+    left: 12px;
+    right: 12px;
+    height: 4px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--theme-c-b4d1c2);
+    box-shadow:
+        0 0 5px color-mix(in srgb, var(--theme-c-b4d1c2) 85%, transparent),
+        0 0 13px color-mix(in srgb, var(--theme-c-b4d1c2) 45%, transparent);
+    opacity: 0;
+    transform: scaleX(.55);
+    pointer-events: none;
     transition:
-        margin 360ms cubic-bezier(.2, .7, .2, 1),
-        border-color 320ms cubic-bezier(.2, .7, .2, 1),
-        background-color 320ms cubic-bezier(.2, .7, .2, 1);
+        opacity 150ms ease-out,
+        transform 190ms cubic-bezier(.2, .7, .2, 1);
 }
 
-.skill-item-list > .skill-drop-before {
-    margin-top: 19px;
+.skill-item-list > .skill-drop-before::before {
+    top: -8px;
 }
 
-.skill-item-list > .skill-drop-after {
-    margin-bottom: 19px;
+.skill-item-list > .skill-drop-after::after {
+    bottom: -8px;
 }
 
 .skill-item-list > .skill-drop-before::before,
 .skill-item-list > .skill-drop-after::after {
-    height: 10px;
-    border-style: solid;
-    opacity: .72;
-    box-shadow: 0 0 12px color-mix(in srgb, var(--theme-c-b4d1c2) 35%, transparent);
-    animation: skill-drop-indicator-in 180ms ease-out both;
+    opacity: 1;
+    transform: scaleX(1);
+    animation: skill-insertion-preview 210ms cubic-bezier(.2, .7, .2, 1) both;
 }
 
-@keyframes skill-drop-indicator-in {
-    from { opacity: 0; transform: scaleX(.72); }
-    to { opacity: .72; transform: scaleX(1); }
+@keyframes skill-insertion-preview {
+    from {
+        opacity: 0;
+        transform: scaleX(.55);
+    }
+    to {
+        opacity: 1;
+        transform: scaleX(1);
+    }
+}
+
+/* Mesclagem: o card inteiro recebe destaque e pulsação próprios. */
+.skill-item-list > .skill-entry.skill-drop-merge,
+.skill-item-list > .skill-folder.skill-drop-merge {
+    border-color: var(--theme-c-b4d1c2);
+    background: color-mix(in srgb, var(--theme-c-b4d1c2) 12%, var(--theme-c-1a2422));
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--theme-c-b4d1c2) 55%, transparent),
+        0 0 17px color-mix(in srgb, var(--theme-c-b4d1c2) 22%, transparent);
+    animation: skill-merge-preview 900ms ease-in-out infinite alternate;
+}
+
+@keyframes skill-merge-preview {
+    from {
+        box-shadow:
+            0 0 0 1px color-mix(in srgb, var(--theme-c-b4d1c2) 42%, transparent),
+            0 0 8px color-mix(in srgb, var(--theme-c-b4d1c2) 13%, transparent);
+    }
+    to {
+        box-shadow:
+            0 0 0 2px color-mix(in srgb, var(--theme-c-b4d1c2) 72%, transparent),
+            0 0 20px color-mix(in srgb, var(--theme-c-b4d1c2) 32%, transparent);
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .skill-item-list > .item[draggable="true"],
+    .skill-item-list > .skill-entry,
+    .skill-item-list > .skill-folder,
     .skill-item-list > .skill-drop-before::before,
-    .skill-item-list > .skill-drop-after::after {
+    .skill-item-list > .skill-drop-after::after,
+    .skill-item-list > .skill-drop-merge {
         animation: none;
         transition: none;
     }
