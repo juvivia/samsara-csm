@@ -272,7 +272,7 @@ pub async fn delete_character_as_master(
         return Err("Acesso restrito à conta Mestre.".into());
     }
 
-    if let Some(path) = character.portrait_path.as_deref() {
+    for path in portrait_paths_for_character(character) {
         let url = format!("{}/storage/v1/object/{}/{}", SUPABASE_URL, PORTRAIT_BUCKET, path);
         let response = Request::delete(&url)
             .header("apikey", SUPABASE_KEY)
@@ -295,6 +295,52 @@ pub async fn delete_character_as_master(
         return Err(format!("Erro ao excluir ficha: {}", body));
     }
     Ok(())
+}
+
+fn portrait_paths_for_character(character: &CloudCharacter) -> Vec<String> {
+    let mut paths = Vec::with_capacity(2);
+    if let Some(path) = character.portrait_path.as_deref() {
+        paths.push(path.to_string());
+    }
+    if let Some(path) = character.sheet_data.get("critical_portrait_path").and_then(Value::as_str) {
+        if !paths.iter().any(|existing| existing == path) {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn character(portrait_path: Option<&str>, critical_portrait_path: Option<&str>) -> CloudCharacter {
+        CloudCharacter {
+            id: "character-id".into(),
+            name: "Personagem".into(),
+            sheet_data: serde_json::json!({
+                "critical_portrait_path": critical_portrait_path
+            }),
+            portrait_path: portrait_path.map(str::to_string),
+            user_id: "user-id".into(),
+        }
+    }
+
+    #[test]
+    fn deletion_includes_normal_and_critical_portraits_without_duplicates() {
+        let character = character(Some("normal.png"), Some("critical.png"));
+
+        assert_eq!(
+            portrait_paths_for_character(&character),
+            vec!["normal.png".to_string(), "critical.png".to_string()]
+        );
+    }
+
+    #[test]
+    fn deletion_handles_missing_and_reused_portrait_paths() {
+        assert_eq!(portrait_paths_for_character(&character(None, Some("critical.png"))), vec!["critical.png"]);
+        assert_eq!(portrait_paths_for_character(&character(Some("same.png"), Some("same.png"))), vec!["same.png"]);
+    }
 }
 
 pub async fn load_character(
