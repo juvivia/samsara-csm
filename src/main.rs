@@ -311,14 +311,6 @@ async fn prepare_account(
     Ok((session, sheet, character.id))
 }
 
-fn load_sheet() -> Sheet {
-    web_sys::window()
-        .and_then(|w| w.local_storage().ok().flatten())
-        .and_then(|s| s.get_item("etheris-sheet-v1").ok().flatten())
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
-}
-
 fn save_sheet(sheet: &Sheet) {
     if let (Some(storage), Ok(json)) = (
         web_sys::window().and_then(|w| w.local_storage().ok().flatten()),
@@ -744,10 +736,6 @@ fn merge_skill_entries(items: &mut Vec<SkillEntry>, source_name: &str, target_na
         target.children.push(source);
     }
     true
-}
-
-fn encode_skill_description(description: &str) -> String {
-    description.replace('\n', "\\n")
 }
 
 fn decode_skill_description(description: &str) -> String {
@@ -1372,21 +1360,6 @@ fn SheetApp(
             }
         }
         viewing_as_master.set(false);
-    };
-
-    let persist_combat = move |state: cloud::CombatState| {
-        let current_session = session.get();
-        let state_signal = combat_state.clone();
-        let error_signal = combat_error.clone();
-        spawn_local(async move {
-            match cloud::save_combat_state(&current_session, &state).await {
-                Ok(()) => {
-                    state_signal.set(Some(state));
-                    error_signal.set(String::new());
-                }
-                Err(error) => error_signal.set(error),
-            }
-        });
     };
 
     // Os jogadores consultam o estado compartilhado periodicamente para receber o aviso.
@@ -3306,8 +3279,8 @@ fn SheetApp(
                                     
                                     <input class="resource-inline-max" type="number" min="0" aria-label="Máximo de vida" class:resource-inline-max-visible=move || resource_editing.get() prop:value=move || { let s = sheet.get(); if s.pv_max > 0 { s.pv_max } else { s.pv.max(1) }.to_string() } on:input=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<i32>() { sheet.update(|s| { s.pv_max = v.max(0); }); } } />
                                 </div>
-                                <button type="button" aria-label="Aumentar vida em 1" on:click=move |_| sheet.update(|s| { let max = if s.pv_max > 0 { s.pv_max } else { i32::MAX }; s.pv = s.pv.saturating_add(1); })>"›"</button>
-                                <button type="button" aria-label="Aumentar vida em 5" on:click=move |_| sheet.update(|s| { let max = if s.pv_max > 0 { s.pv_max } else { i32::MAX }; s.pv = s.pv.saturating_add(5); })>"≫"</button>
+                                <button type="button" aria-label="Aumentar vida em 1" on:click=move |_| sheet.update(|s| s.pv = s.pv.saturating_add(1))>"›"</button>
+                                <button type="button" aria-label="Aumentar vida em 5" on:click=move |_| sheet.update(|s| s.pv = s.pv.saturating_add(5))>"≫"</button>
                             </div>
                         </div>
                         <div class="resource-card resource-san">
@@ -3323,8 +3296,8 @@ fn SheetApp(
                                     
                                     <input class="resource-inline-max" type="number" min="0" aria-label="Máximo de sanidade" class:resource-inline-max-visible=move || resource_editing.get() prop:value=move || { let s = sheet.get(); if s.san_max > 0 { s.san_max } else { s.san.max(1) }.to_string() } on:input=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<i32>() { sheet.update(|s| { s.san_max = v.max(0); }); } } />
                                 </div>
-                                <button type="button" aria-label="Aumentar sanidade em 1" on:click=move |_| sheet.update(|s| { let max = if s.san_max > 0 { s.san_max } else { i32::MAX }; s.san = s.san.saturating_add(1); })>"›"</button>
-                                <button type="button" aria-label="Aumentar sanidade em 5" on:click=move |_| sheet.update(|s| { let max = if s.san_max > 0 { s.san_max } else { i32::MAX }; s.san = s.san.saturating_add(5); })>"≫"</button>
+                                <button type="button" aria-label="Aumentar sanidade em 1" on:click=move |_| sheet.update(|s| s.san = s.san.saturating_add(1))>"›"</button>
+                                <button type="button" aria-label="Aumentar sanidade em 5" on:click=move |_| sheet.update(|s| s.san = s.san.saturating_add(5))>"≫"</button>
                             </div>
                         </div>
                         <div class="resource-card resource-pm">
@@ -3340,8 +3313,8 @@ fn SheetApp(
                                     
                                     <input class="resource-inline-max" type="number" min="0" aria-label=move || if sheet.get().race == "Pesadelo" { "Máximo de Sofrimento" } else { "Máximo de PM" } class:resource-inline-max-visible=move || resource_editing.get() prop:value=move || { let s = sheet.get(); if s.pm_max > 0 { s.pm_max } else { s.pm.max(1) }.to_string() } on:input=move |ev| { if let Ok(v) = event_target_value(&ev).parse::<i32>() { sheet.update(|s| { s.pm_max = v.max(0); }); } } />
                                 </div>
-                                <button type="button" aria-label=move || format!("Aumentar {} em 1", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| { let max = if s.pm_max > 0 { s.pm_max } else { i32::MAX }; s.pm = s.pm.saturating_add(1); })>"›"</button>
-                                <button type="button" aria-label=move || format!("Aumentar {} em 5", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| { let max = if s.pm_max > 0 { s.pm_max } else { i32::MAX }; s.pm = s.pm.saturating_add(5); })>"≫"</button>
+                                <button type="button" aria-label=move || format!("Aumentar {} em 1", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| s.pm = s.pm.saturating_add(1))>"›"</button>
+                                <button type="button" aria-label=move || format!("Aumentar {} em 5", if sheet.get().race == "Pesadelo" { "Sofrimento" } else { "PM" }) on:click=move |_| sheet.update(|s| s.pm = s.pm.saturating_add(5))>"≫"</button>
                             </div>
                         </div>
                     </div>

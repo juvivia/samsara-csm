@@ -291,7 +291,6 @@ pub async fn delete_character_as_master(
         .header("Authorization", &format!("Bearer {}", session.access_token))
         .send().await.map_err(|e| e.to_string())?;
     if !response.ok() {
-        let status = response.status();
         let body = response.text().await.unwrap_or_default();
         return Err(format!("Erro ao excluir ficha: {}", body));
     }
