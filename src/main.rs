@@ -8,9 +8,11 @@ use js_sys::{Array, Promise};
 mod inventory;
 mod auth;
 mod cloud;
+mod master_info;
+mod conditions;
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Sheet {
+pub(crate) struct Sheet {
     name: String,
     race: String,
     specialization: String,
@@ -43,7 +45,7 @@ struct Sheet {
     #[serde(default)]
     pub(crate) inventory_items: Vec<inventory::InventoryItem>,
     #[serde(default)]
-    conditions: Vec<ConditionEntry>,
+    pub(crate) conditions: Vec<ConditionEntry>,
     #[serde(default = "default_temperature")]
     temperature: i32,
     #[serde(default = "default_survival_state")]
@@ -432,12 +434,12 @@ fn specialization_options_for_race(race: &str) -> Vec<&'static str> {
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
-struct ConditionEntry {
-    name: String,
-    description: String,
+pub(crate) struct ConditionEntry {
+    pub(crate) name: String,
+    pub(crate) description: String,
 }
 
-fn default_conditions() -> Vec<ConditionEntry> {
+pub(crate) fn default_conditions() -> Vec<ConditionEntry> {
     vec![
         ConditionEntry { name: "Enjoado".into(), description: "Seu personagem pode realizar apenas uma destas opções por turno: uma ação padrão ou uma ação de movimento. Não pode realizar ambas no mesmo turno.".into() },
         ConditionEntry { name: "Silenciado".into(), description: "Seu personagem não poderá realizar nenhuma ação que envolva custo de PM.".into() },
@@ -2962,32 +2964,7 @@ fn SheetApp(
                 </Show>
 
                 <Show when=move || tab.get() == 5 && master_mode.get() && is_master>
-                    <section class="master-info-dashboard">
-                        <h2>"Info"</h2>
-                        <div class="master-info-notes">
-                            <h3>"Anotações do Mestre"</h3>
-                            <textarea rows="12" placeholder="Anotações gerais da campanha..." prop:value=move || master_info_notes.get()
-                                on:input=move |ev| {
-                                    let value = event_target_value(&ev);
-                                    master_info_notes.set(value.clone());
-                                }
-                            ></textarea>
-                        </div>
-                        <section class="master-tests-reference">
-                            <h3>"Tipos de testes"</h3>
-                            <div class="master-tests-grid">
-                                {[
-                                    ("Desviar","VEL + HAB"),("Sobrevivência","FIS + INT / HAB"),("Social","DOM"),
-                                    ("Combate","FIS + HAB / VEL"),("Escapar","VEL + FIS"),("Pontaria","HAB"),
-                                    ("Inventar","HAB + INT"),("Medicina","DOM + INT"),("Investigação","INT"),
-                                    ("Elusão","HAB"),("Capacidade","FIS"),("Acrobacia","VEL + HAB"),
-                                    ("Iniciativa","VEL"),("Percepção","HAB + DOM"),("Resistir","FIS + DOM"),("Dharma","DOM")
-                                ].into_iter().map(|(name, formula)| view! {
-                                    <article class="master-test-reference-card"><strong>{name}</strong><span>{formula}</span></article>
-                                }).collect_view()}
-                            </div>
-                        </section>
-                    </section>
+                    <master_info::MasterInfo notes=master_info_notes />
                 </Show>
 
                 <Show when=move || tab.get() == 6 && master_mode.get() && is_master>
@@ -3695,45 +3672,7 @@ fn SheetApp(
 
 
 
-                    <section class="conditions-section">
-                        <div class="conditions-heading">
-                            <h2>"Condições"</h2>
-                        </div>
-                        <input
-                            class="conditions-search"
-                            type="search"
-                            placeholder="Pesquisar condição..."
-                            aria-label="Pesquisar condição"
-                            prop:value=move || condition_search.get()
-                            on:input=move |ev| condition_search.set(event_target_value(&ev))
-                        />
-                        <div class="conditions-list" aria-label="Glossário de condições">
-                            {move || {
-                                let current_sheet = sheet.get();
-                                let query = condition_search.get().trim().to_lowercase();
-                                // Mantém no painel do jogador a mesma base de condições do Mestre.
-                                // As condições padrão sempre aparecem; as personalizadas da ficha são
-                                // acrescentadas sem duplicar nomes, preservando suas descrições.
-                                let mut items = default_conditions();
-                                for condition in current_sheet.conditions.iter().cloned() {
-                                    if !items.iter().any(|existing| existing.name.eq_ignore_ascii_case(&condition.name)) {
-                                        items.push(condition);
-                                    }
-                                }
-                                items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-                                items.into_iter()
-                                    .filter(|condition| query.is_empty()
-                                        || condition.name.to_lowercase().contains(&query)
-                                        || condition.description.to_lowercase().contains(&query))
-                                    .map(|condition| view! {
-                                        <details class="condition-entry">
-                                            <summary>{condition.name}</summary>
-                                            <p>{condition.description}</p>
-                                        </details>
-                                    }).collect_view()
-                            }}
-                        </div>
-                    </section>
+                    <conditions::Glossary sheet=sheet condition_search=condition_search />
 
                 </Show>
 
