@@ -549,69 +549,38 @@ fn reorder_skill_entry(items: &mut Vec<SkillEntry>, source_name: &str, target_na
     true
 }
 
-fn skill_element_has_class(element: &web_sys::Element, class_name: &str) -> bool {
-    element.get_attribute("class")
-        .map(|classes| classes.split_whitespace().any(|class| class == class_name))
-        .unwrap_or(false)
+#[derive(Clone, PartialEq)]
+enum SkillDropPreview {
+    Before(String),
+    After(String),
+    Merge(String),
 }
 
-fn skill_preview_margin(element: &web_sys::Element, property: &str) -> f64 {
-    web_sys::window()
-        .and_then(|window| window.get_computed_style(element).ok().flatten())
-        .and_then(|style| style.get_property_value(property).ok())
-        .and_then(|value| value.trim_end_matches("px").parse().ok())
-        .unwrap_or(0.0)
+#[derive(Clone, Copy, PartialEq)]
+enum SkillDropZone {
+    Before,
+    After,
+    Merge,
 }
 
-/// Recupera a posição vertical original do cartão, desconsiderando o espaço
-/// temporário criado pelo indicador de inserção. Lê a margem calculada para
-/// acompanhar também a animação, em vez de assumir um valor fixo.
-fn skill_stable_rect_top(element: &web_sys::Element) -> f64 {
-    let own_before_space = if skill_element_has_class(element, "skill-drop-before") {
-        skill_preview_margin(element, "margin-top")
-    } else {
-        0.0
-    };
-    let mut inherited_space = 0.0;
-    let mut previous = element.previous_element_sibling();
-
-    while let Some(sibling) = previous {
-        if skill_element_has_class(&sibling, "skill-drop-before") {
-            inherited_space += skill_preview_margin(&sibling, "margin-top");
-        }
-        if skill_element_has_class(&sibling, "skill-drop-after") {
-            inherited_space += skill_preview_margin(&sibling, "margin-bottom");
-        }
-        previous = sibling.previous_element_sibling();
-    }
-
-    element.get_bounding_client_rect().top()
-        - own_before_space
-        - inherited_space
-}
-
-/// Define a inserção usando a geometria original do cartão.
-/// A faixa de antes/depois ocupa 43% de cada borda; o centro continua
-/// reservado para juntar habilidades em uma pasta.
-fn skill_drop_after(element: &web_sys::Element, pointer_y: f64) -> Option<bool> {
+/// Divide o cartão em três zonas estáveis: inserir antes, mesclar ou inserir depois.
+/// O preview não altera as dimensões do cartão, então a geometria não oscila durante o drag.
+fn skill_drop_zone(element: &web_sys::Element, pointer_y: f64) -> SkillDropZone {
     let rect = element.get_bounding_client_rect();
-    let relative_y = pointer_y - skill_stable_rect_top(element);
-    // Faixas maiores tornam a inserção antes/depois mais fáceis de acionar,
-    // mantendo uma pequena região central para criar/juntar pastas.
-    let edge_size = rect.height() * 0.43;
+    let height = rect.height().max(1.0);
+    let relative_y = pointer_y - rect.top();
+    let edge_size = height * 0.32;
 
     if relative_y <= edge_size {
-        Some(false)
-    } else if relative_y >= rect.height() - edge_size {
-        Some(true)
+        SkillDropZone::Before
+    } else if relative_y >= height - edge_size {
+        SkillDropZone::After
     } else {
-        None
+        SkillDropZone::Merge
     }
 }
 
-/// Identifica o espaço vazio da lista sem confundir eventos que borbulham
-/// dos próprios cartões. O handler da lista também recebe dragover/drop dos
-/// filhos; por isso, a decisão é feita pela posição real do ponteiro.
+/// A lista só assume o evento quando o ponteiro está no espaço vazio entre/ao redor dos cards.
 fn skill_list_is_drop_gap_target(ev: &web_sys::DragEvent) -> bool {
     let Some(list) = ev.current_target()
         .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
@@ -639,23 +608,10 @@ fn skill_list_is_drop_gap_target(ev: &web_sys::DragEvent) -> bool {
         }
 
         let rect = element.get_bounding_client_rect();
-        let mut top = rect.top();
-        let mut bottom = rect.top() + rect.height();
-
-        // Quando o preview está ativo, a margem também faz parte da área
-        // visual do alvo. Evita que o handler da lista roube o evento
-        // enquanto o ponteiro ainda está sobre a área expandida do cartão.
-        if skill_element_has_class(&element, "skill-drop-before") {
-            top -= skill_preview_margin(&element, "margin-top");
-        }
-        if skill_element_has_class(&element, "skill-drop-after") {
-            bottom += skill_preview_margin(&element, "margin-bottom");
-        }
-
         if pointer_x >= rect.left()
             && pointer_x <= rect.right()
-            && pointer_y >= top
-            && pointer_y <= bottom
+            && pointer_y >= rect.top()
+            && pointer_y <= rect.bottom()
         {
             return false;
         }
@@ -664,12 +620,11 @@ fn skill_list_is_drop_gap_target(ev: &web_sys::DragEvent) -> bool {
     true
 }
 
-/// Encontra o ponto de inserção pelo centro vertical dos cartões da lista.
-/// Isso permite indicar destino mesmo quando o cursor está no gap entre cartões.
+/// Em um gap, usa o ponto médio entre os cartões para decidir em qual lado inserir.
 fn skill_drop_position_from_list(
     list: &web_sys::Element,
     pointer_y: i32,
-) -> Option<(String, bool)> {
+) -> Option<SkillDropPreview> {
     let mut next = list.first_element_child();
     let mut last_name = None;
 
@@ -679,16 +634,15 @@ fn skill_drop_position_from_list(
             continue;
         };
         let rect = element.get_bounding_client_rect();
-        let stable_top = skill_stable_rect_top(&element);
 
-        if f64::from(pointer_y) < stable_top + rect.height() / 2.0 {
-            return Some((name, false));
+        if f64::from(pointer_y) < rect.top() + rect.height() / 2.0 {
+            return Some(SkillDropPreview::Before(name));
         }
 
         last_name = Some(name);
     }
 
-    last_name.map(|name| (name, true))
+    last_name.map(SkillDropPreview::After)
 }
 
 fn detach_skill_entry(items: &mut Vec<SkillEntry>, folder_name: &str, child_name: &str) -> bool {
@@ -798,7 +752,8 @@ fn SheetApp(
     let expanded_skill_folders = RwSignal::new(Vec::<String>::new());
     let editing_skills = RwSignal::new(Vec::<String>::new());
     let skill_dragging = RwSignal::new(false);
-    let skill_drop_position = RwSignal::new(None::<(String, bool)>);
+    let skill_drop_position = RwSignal::new(None::<SkillDropPreview>);
+    let skill_drag_source = RwSignal::new(None::<String>);
     let skill_reordering = RwSignal::new(false);
     // Estado separado para o gesto de arrastar por pressão longa no mobile.
     let touch_skill_candidate = RwSignal::new(None::<(String, f64, f64, f64)>);
@@ -1626,13 +1581,27 @@ fn SheetApp(
         if !skill_reordering.get() {
             return;
         }
-        let after = ev.current_target()
+        let source_name = skill_drag_source.get_untracked().unwrap_or_default();
+        if source_name.is_empty() || source_name == target_name {
+            skill_drop_position.set(None);
+            return;
+        }
+        let Some(element) = ev.current_target()
             .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-            .and_then(|element| skill_drop_after(&element, f64::from(ev.client_y())));
-        skill_drop_position.set(after.map(|after| (target_name, after)));
+        else {
+            skill_drop_position.set(None);
+            return;
+        };
+
+        let preview = match skill_drop_zone(&element, f64::from(ev.client_y())) {
+            SkillDropZone::Before => SkillDropPreview::Before(target_name),
+            SkillDropZone::After => SkillDropPreview::After(target_name),
+            SkillDropZone::Merge => SkillDropPreview::Merge(target_name),
+        };
+        skill_drop_position.set(Some(preview));
     };
 
-    // Atualiza o destino quando o cursor está no espaço entre os cartões.
+    // No espaço vazio da lista, mostra apenas a posição de inserção.
     let update_skill_drop_position_in_gap = move |ev: web_sys::DragEvent| {
         if !skill_reordering.get() || !skill_list_is_drop_gap_target(&ev) {
             return;
@@ -1643,10 +1612,20 @@ fn SheetApp(
         else {
             return;
         };
-        skill_drop_position.set(skill_drop_position_from_list(&list, ev.client_y()));
+
+        let source_name = skill_drag_source.get_untracked().unwrap_or_default();
+        let preview = skill_drop_position_from_list(&list, ev.client_y()).filter(|target| {
+            let target_name = match target {
+                SkillDropPreview::Before(name)
+                | SkillDropPreview::After(name)
+                | SkillDropPreview::Merge(name) => name,
+            };
+            !source_name.is_empty() && target_name != &source_name
+        });
+        skill_drop_position.set(preview);
     };
 
-    // Solta no espaço vazio usando o destino exibido pela prévia.
+    // O drop no gap só aceita alvos de inserção; mesclagem acontece sobre um cartão.
     let drop_skill_between = move |ev: web_sys::DragEvent| {
         if !skill_reordering.get_untracked() || !skill_list_is_drop_gap_target(&ev) {
             return;
@@ -1656,13 +1635,21 @@ fn SheetApp(
             .and_then(|data| data.get_data("text/plain").ok())
             .unwrap_or_default();
 
-        if let Some((target_name, after)) = skill_drop_position.get_untracked() {
-            let mut items = skill_items();
-            if reorder_skill_entry(&mut items, &payload, &target_name, after) {
-                save_skill_items(items);
+        if !payload.is_empty() {
+            let insertion = match skill_drop_position.get_untracked() {
+                Some(SkillDropPreview::Before(name)) => Some((name, false)),
+                Some(SkillDropPreview::After(name)) => Some((name, true)),
+                _ => None,
+            };
+            if let Some((target_name, after)) = insertion {
+                let mut items = skill_items();
+                if reorder_skill_entry(&mut items, &payload, &target_name, after) {
+                    save_skill_items(items);
+                }
             }
         }
         skill_drop_position.set(None);
+        skill_drag_source.set(None);
     };
 
     let drop_skill_on = move |target_name: String, ev: web_sys::DragEvent| {
@@ -1671,41 +1658,58 @@ fn SheetApp(
             .and_then(|data| data.get_data("text/plain").ok())
             .unwrap_or_default();
 
-        if skill_reordering.get() {
-            let after = ev.current_target()
-                .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-                .and_then(|element| skill_drop_after(&element, f64::from(ev.client_y())));
-            if let Some(after) = after {
-                let mut items = skill_items();
-                if reorder_skill_entry(&mut items, &payload, &target_name, after) {
-                    save_skill_items(items);
-                }
-                skill_drop_position.set(None);
-                return;
-            }
-        }
-
-        let source_name = payload;
-        if source_name.is_empty() || source_name == target_name {
+        if payload.is_empty() || payload == target_name {
+            skill_drop_position.set(None);
+            skill_drag_source.set(None);
             return;
         }
 
-        let mut items = skill_items();
-        if merge_skill_entries(&mut items, &source_name, &target_name) {
-            let folder_name = items.iter()
-                .find(|item| (item.name == target_name && item.children.iter().any(|child| child.name == source_name))
-                    || (item.children.iter().any(|child| child.name == source_name)
-                        && item.children.iter().any(|child| child.name == target_name)))
-                .map(|item| item.name.clone());
-            save_skill_items(items);
-            if let Some(folder_name) = folder_name {
-                expanded_skill_folders.update(|expanded| {
-                    if !expanded.contains(&folder_name) {
-                        expanded.push(folder_name);
-                    }
-                });
-            }
+        if !skill_reordering.get_untracked() {
+            skill_drop_position.set(None);
+            skill_drag_source.set(None);
+            return;
         }
+
+        let zone = ev.current_target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            .map(|element| skill_drop_zone(&element, f64::from(ev.client_y())));
+
+        match zone {
+            Some(SkillDropZone::Before) => {
+                let mut items = skill_items();
+                if reorder_skill_entry(&mut items, &payload, &target_name, false) {
+                    save_skill_items(items);
+                }
+            }
+            Some(SkillDropZone::After) => {
+                let mut items = skill_items();
+                if reorder_skill_entry(&mut items, &payload, &target_name, true) {
+                    save_skill_items(items);
+                }
+            }
+            Some(SkillDropZone::Merge) => {
+                let mut items = skill_items();
+                if merge_skill_entries(&mut items, &payload, &target_name) {
+                    let folder_name = items.iter()
+                        .find(|item| (item.name == target_name && item.children.iter().any(|child| child.name == payload))
+                            || (item.children.iter().any(|child| child.name == payload)
+                                && item.children.iter().any(|child| child.name == target_name)))
+                        .map(|item| item.name.clone());
+                    save_skill_items(items);
+                    if let Some(folder_name) = folder_name {
+                        expanded_skill_folders.update(|expanded| {
+                            if !expanded.contains(&folder_name) {
+                                expanded.push(folder_name);
+                            }
+                        });
+                    }
+                }
+            }
+            None => {}
+        }
+
+        skill_drop_position.set(None);
+        skill_drag_source.set(None);
     };
 
     let drop_skill_outside_folder = move |ev: web_sys::DragEvent| {
@@ -1747,7 +1751,7 @@ fn SheetApp(
     };
 
     let move_skill_touch = move |ev: web_sys::TouchEvent| {
-        let Some((_, started, start_x, start_y)) = touch_skill_candidate.get_untracked() else {
+        let Some((payload, started, start_x, start_y)) = touch_skill_candidate.get_untracked() else {
             return;
         };
         let Some(touch) = ev.touches().item(0) else { return; };
@@ -1765,21 +1769,47 @@ fn SheetApp(
         ev.prevent_default();
         touch_skill_active.set(true);
         skill_dragging.set(true);
-        skill_reordering.set(true);
+
+        let is_folder_child = serde_json::from_str::<(String, String, String)>(&payload)
+            .map(|(kind, _, _)| kind == "samsara-folder-child")
+            .unwrap_or(false);
+        skill_reordering.set(!is_folder_child);
+        if is_folder_child {
+            skill_drop_position.set(None);
+            return;
+        }
 
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+            skill_drop_position.set(None);
             return;
         };
         let Some(target) = document.element_from_point(x as f32, y as f32) else {
             skill_drop_position.set(None);
             return;
         };
+
         if let Ok(Some(card)) = target.closest(".skill-entry, .skill-folder") {
             let name = card.get_attribute("data-skill-name").unwrap_or_default();
-            let after = skill_drop_after(&card, y);
-            skill_drop_position.set(after.map(|after| (name, after)));
+            if name.is_empty() || name == payload {
+                skill_drop_position.set(None);
+            } else {
+                let preview = match skill_drop_zone(&card, y) {
+                    SkillDropZone::Before => SkillDropPreview::Before(name),
+                    SkillDropZone::After => SkillDropPreview::After(name),
+                    SkillDropZone::Merge => SkillDropPreview::Merge(name),
+                };
+                skill_drop_position.set(Some(preview));
+            }
         } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
-            skill_drop_position.set(skill_drop_position_from_list(&list, y as i32));
+            let preview = skill_drop_position_from_list(&list, y as i32).filter(|target| {
+                let target_name = match target {
+                    SkillDropPreview::Before(name)
+                    | SkillDropPreview::After(name)
+                    | SkillDropPreview::Merge(name) => name,
+                };
+                target_name != &payload
+            });
+            skill_drop_position.set(preview);
         } else {
             skill_drop_position.set(None);
         }
@@ -1813,30 +1843,46 @@ fn SheetApp(
                         }
                     } else if let Ok(Some(card)) = target.closest(".skill-entry, .skill-folder") {
                         let target_name = card.get_attribute("data-skill-name").unwrap_or_default();
-                        let after = skill_drop_after(&card, y);
-                        if let Some(after) = after {
-                            let mut items = skill_items();
-                            if reorder_skill_entry(&mut items, &payload, &target_name, after) {
-                                save_skill_items(items);
-                            }
-                        } else if !payload.is_empty() && payload != target_name {
-                            let mut items = skill_items();
-                            if merge_skill_entries(&mut items, &payload, &target_name) {
-                                let folder_name = items.iter()
-                                    .find(|item| (item.name == target_name && item.children.iter().any(|child| child.name == payload))
-                                        || (item.children.iter().any(|child| child.name == payload)
-                                            && item.children.iter().any(|child| child.name == target_name)))
-                                    .map(|item| item.name.clone());
-                                save_skill_items(items);
-                                if let Some(folder_name) = folder_name {
-                                    expanded_skill_folders.update(|expanded| {
-                                        if !expanded.contains(&folder_name) { expanded.push(folder_name); }
-                                    });
+                        if !target_name.is_empty() && payload != target_name {
+                            match skill_drop_zone(&card, y) {
+                                SkillDropZone::Before => {
+                                    let mut items = skill_items();
+                                    if reorder_skill_entry(&mut items, &payload, &target_name, false) {
+                                        save_skill_items(items);
+                                    }
+                                }
+                                SkillDropZone::After => {
+                                    let mut items = skill_items();
+                                    if reorder_skill_entry(&mut items, &payload, &target_name, true) {
+                                        save_skill_items(items);
+                                    }
+                                }
+                                SkillDropZone::Merge => {
+                                    let mut items = skill_items();
+                                    if merge_skill_entries(&mut items, &payload, &target_name) {
+                                        let folder_name = items.iter()
+                                            .find(|item| (item.name == target_name && item.children.iter().any(|child| child.name == payload))
+                                                || (item.children.iter().any(|child| child.name == payload)
+                                                    && item.children.iter().any(|child| child.name == target_name)))
+                                            .map(|item| item.name.clone());
+                                        save_skill_items(items);
+                                        if let Some(folder_name) = folder_name {
+                                            expanded_skill_folders.update(|expanded| {
+                                                if !expanded.contains(&folder_name) { expanded.push(folder_name); }
+                                            });
+                                        }
+                                    }
                                 }
                             }
                         }
                     } else if let Ok(Some(list)) = target.closest(".skill-item-list") {
-                        if let Some((target_name, after)) = skill_drop_position_from_list(&list, y as i32) {
+                        let insertion = skill_drop_position_from_list(&list, y as i32);
+                        let target = match insertion {
+                            Some(SkillDropPreview::Before(name)) => Some((name, false)),
+                            Some(SkillDropPreview::After(name)) => Some((name, true)),
+                            _ => None,
+                        };
+                        if let Some((target_name, after)) = target {
                             let mut items = skill_items();
                             if reorder_skill_entry(&mut items, &payload, &target_name, after) {
                                 save_skill_items(items);
@@ -1851,6 +1897,7 @@ fn SheetApp(
         skill_dragging.set(false);
         skill_reordering.set(false);
         skill_drop_position.set(None);
+        skill_drag_source.set(None);
     };
 
     let submit_skill = move |_| {
@@ -1918,19 +1965,23 @@ fn SheetApp(
                                         skill_dragging.set(false);
                                         skill_reordering.set(false);
                                         skill_drop_position.set(None);
+                                        skill_drag_source.set(None);
                                     }
-                                    class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_before && !*after).unwrap_or(false)
-                                    class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &entry_name_for_indicator_after && *after).unwrap_or(false)
+                                    class:skill-drop-before=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Before(name)) if name == &entry_name_for_indicator_before)
+                                    class:skill-drop-after=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::After(name)) if name == &entry_name_for_indicator_after)
+                                    class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &entry_name_for_indicator_before)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if let Some(data) = ev.data_transfer() {
                                             let _ = data.set_data("text/plain", &entry_name_for_drag);
                                             data.set_effect_allowed("move");
+                                            skill_drag_source.set(Some(entry_name_for_drag.clone()));
                                             skill_reordering.set(true);
                                         }
                                     }
                                     on:dragend=move |_| {
                                         skill_reordering.set(false);
                                         skill_drop_position.set(None);
+                                        skill_drag_source.set(None);
                                     }
                                     on:dragover=move |ev: web_sys::DragEvent| {
                                         ev.prevent_default();
@@ -2066,14 +2117,17 @@ fn SheetApp(
                                         touch_skill_active.set(false);
                                         skill_reordering.set(false);
                                         skill_drop_position.set(None);
+                                        skill_drag_source.set(None);
                                     }
-                                    class:skill-drop-before=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_before && !*after).unwrap_or(false)
-                                    class:skill-drop-after=move || skill_drop_position.get().as_ref().map(|(name, after)| name == &folder_name_for_indicator_after && *after).unwrap_or(false)
+                                    class:skill-drop-before=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Before(name)) if name == &folder_name_for_indicator_before)
+                                    class:skill-drop-after=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::After(name)) if name == &folder_name_for_indicator_after)
+                                    class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &folder_name_for_indicator_before)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if !is_expanded {
                                             if let Some(data) = ev.data_transfer() {
                                                 let _ = data.set_data("text/plain", &folder_name_for_drag);
                                                 data.set_effect_allowed("move");
+                                                skill_drag_source.set(Some(folder_name_for_drag.clone()));
                                                 skill_reordering.set(true);
                                             }
                                         }
@@ -2081,6 +2135,7 @@ fn SheetApp(
                                     on:dragend=move |_| {
                                         skill_reordering.set(false);
                                         skill_drop_position.set(None);
+                                        skill_drag_source.set(None);
                                     }
                                     on:dragover=move |ev: web_sys::DragEvent| {
                                         ev.prevent_default();
