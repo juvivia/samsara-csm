@@ -1,9 +1,9 @@
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, rc::Rc};
-use wasm_bindgen::{JsCast, closure::Closure};
-use wasm_bindgen_futures::{spawn_local, JsFuture};
-use js_sys::Uint8Array;
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
+use js_sys::{Array, Promise};
 
 mod inventory;
 mod auth;
@@ -323,6 +323,94 @@ fn save_sheet(sheet: &Sheet) {
     ) {
         let _ = storage.set_item("etheris-sheet-v1", &json);
     }
+}
+
+const MASTER_REQUEST_CONCURRENCY: usize = 4;
+
+async fn update_master_characters_concurrently(
+    session: &auth::AuthSession,
+    characters: Vec<cloud::CloudCharacter>,
+) -> Result<Vec<(cloud::CloudCharacter, Result<(), String>)>, String> {
+    let mut results = Vec::with_capacity(characters.len());
+    for batch in characters.chunks(MASTER_REQUEST_CONCURRENCY) {
+        let promises = Array::new();
+        for character in batch {
+            let current_session = session.clone();
+            let current_character = character.clone();
+            let promise = future_to_promise(async move {
+                let result = cloud::update_character_as_master(
+                    &current_session,
+                    &current_character.id,
+                    &current_character.name,
+                    current_character.portrait_path.as_deref(),
+                    current_character.sheet_data,
+                ).await;
+                Ok(match result {
+                    Ok(()) => JsValue::NULL,
+                    Err(error) => JsValue::from_str(&error),
+                })
+            });
+            promises.push(promise.as_ref());
+        }
+
+        let resolved = JsFuture::from(Promise::all(&promises))
+            .await
+            .map_err(|error| format!("Não foi possível aguardar as gravações em lote: {:?}", error))?;
+        let resolved = Array::from(&resolved);
+        if resolved.length() as usize != batch.len() {
+            return Err("O Supabase retornou um resultado incompleto para as gravações em lote.".into());
+        }
+        results.extend(batch.iter().cloned().zip(resolved.iter()).map(|(character, value)| {
+            if value.is_null() {
+                (character, Ok(()))
+            } else if let Some(error) = value.as_string() {
+                (character, Err(error))
+            } else {
+                (character, Err("O Supabase retornou um erro de gravação inválido.".into()))
+            }
+        }));
+    }
+    Ok(results)
+}
+
+async fn sign_portrait_paths_concurrently(
+    session: &auth::AuthSession,
+    paths: Vec<String>,
+) -> Result<Vec<Result<String, String>>, String> {
+    let mut results = Vec::with_capacity(paths.len());
+    for batch in paths.chunks(MASTER_REQUEST_CONCURRENCY) {
+        let promises = Array::new();
+        for path in batch {
+            let current_session = session.clone();
+            let current_path = path.clone();
+            let promise = future_to_promise(async move {
+                let result = cloud::portrait_signed_url(&current_session, &current_path).await;
+                let encoded = Array::of2(
+                    &JsValue::from_bool(result.is_ok()),
+                    &JsValue::from_str(result.as_deref().unwrap_or_else(|error| error)),
+                );
+                Ok(encoded.into())
+            });
+            promises.push(promise.as_ref());
+        }
+
+        let resolved = JsFuture::from(Promise::all(&promises))
+            .await
+            .map_err(|error| format!("Não foi possível aguardar os links de retrato em lote: {:?}", error))?;
+        let resolved = Array::from(&resolved);
+        if resolved.length() as usize != batch.len() {
+            return Err("O Supabase retornou um resultado incompleto para os links de retrato.".into());
+        }
+        for value in resolved.iter() {
+            let entry = Array::from(&value);
+            let ok = entry.get(0).as_bool()
+                .ok_or_else(|| "O Supabase retornou um resultado inválido para um retrato.".to_string())?;
+            let result = entry.get(1).as_string()
+                .ok_or_else(|| "O Supabase retornou um link de retrato inválido.".to_string())?;
+            results.push(if ok { Ok(result) } else { Err(result) });
+        }
+    }
+    Ok(results)
 }
 
 fn load_color_theme(character_id: &str) -> String {
@@ -925,7 +1013,8 @@ fn SheetApp(
         spawn_local(async move {
             match cloud::list_all_characters(&current_session).await {
                 Ok(characters) => {
-                    let mut cards = Vec::new();
+                    let mut loading_errors = Vec::new();
+                    let mut character_portrait_paths = Vec::with_capacity(characters.len());
                     for mut character in characters {
                         // Limpeza pontual: remove a condição antiga "cagada" da ficha Aniez.
                         let mut removed_old_condition = false;
@@ -949,7 +1038,10 @@ fn SheetApp(
                                 character.portrait_path.as_deref(),
                                 character.sheet_data.clone(),
                             ).await {
-                                master_error.set(format!("A ficha Aniez foi carregada, mas não foi possível remover a condição antiga: {}", error));
+                                loading_errors.push(format!(
+                                    "A ficha Aniez foi carregada, mas não foi possível remover a condição antiga: {}",
+                                    error
+                                ));
                             }
                         }
                         let character_pv = character.sheet_data.get("pv")
@@ -961,11 +1053,54 @@ fn SheetApp(
                             character.sheet_data.get("critical_portrait_path")
                                 .and_then(serde_json::Value::as_str)
                         };
-                        let portrait = match portrait_path {
-                            Some(path) => cloud::portrait_signed_url(&current_session, path).await.ok(),
-                            None => None,
+                        let portrait_path = portrait_path.map(str::to_string);
+                        character_portrait_paths.push((character, portrait_path));
+                    }
+                    let paths = character_portrait_paths.iter()
+                        .filter_map(|(_, path)| path.clone())
+                        .collect::<Vec<_>>();
+                    let path_count = paths.len();
+                    let mut portrait_results = match sign_portrait_paths_concurrently(
+                        &current_session,
+                        paths,
+                    ).await {
+                        Ok(results) => results.into_iter(),
+                        Err(error) => {
+                            loading_errors.push(format!("Não foi possível carregar os links de retrato: {}", error));
+                            vec![Err(error); path_count].into_iter()
+                        }
+                    };
+                    let mut cards = Vec::with_capacity(character_portrait_paths.len());
+                    for (character, path) in character_portrait_paths {
+                        let portrait = if path.is_some() {
+                            match portrait_results.next() {
+                                Some(Ok(url)) => Some(url),
+                                Some(Err(error)) => {
+                                    loading_errors.push(format!(
+                                        "Não foi possível carregar o retrato de {}: {}",
+                                        character.name,
+                                        error
+                                    ));
+                                    None
+                                }
+                                None => {
+                                    loading_errors.push(format!(
+                                        "O link do retrato de {} não foi retornado.",
+                                        character.name
+                                    ));
+                                    None
+                                }
+                            }
+                        } else {
+                            None
                         };
                         cards.push((character, portrait));
+                    }
+                    if !loading_errors.is_empty() {
+                        master_error.set(format!(
+                            "A lista foi carregada parcialmente: {}",
+                            loading_errors.join(" ")
+                        ));
                     }
                     let library = conditions_library_from_characters(
                         cards.iter().map(|(character, _)| character),
@@ -1053,20 +1188,28 @@ fn SheetApp(
         master_survival_saving.set(true);
         let auth_session = session.get_untracked();
         spawn_local(async move {
-            for (character, _) in targets {
-                if let Err(error) = cloud::update_character_as_master(
-                    &auth_session,
-                    &character.id,
-                    &character.name,
-                    character.portrait_path.as_deref(),
-                    character.sheet_data.clone(),
-                ).await {
-                    master_error.set(format!("Não foi possível atualizar a temperatura de todas as fichas: {}", error));
-                    master_survival_saving.set(false);
-                    return;
+            let characters = targets.into_iter().map(|(character, _)| character).collect();
+            match update_master_characters_concurrently(&auth_session, characters).await {
+                Ok(results) => {
+                    let failures = results.into_iter()
+                        .filter_map(|(character, result)| result.err().map(|error| {
+                            format!("{}: {}", character.name, error)
+                        }))
+                        .collect::<Vec<_>>();
+                    if failures.is_empty() {
+                        master_error.set(String::new());
+                    } else {
+                        master_error.set(format!(
+                            "Não foi possível atualizar a temperatura de todas as fichas: {}",
+                            failures.join("; ")
+                        ));
+                    }
                 }
+                Err(error) => master_error.set(format!(
+                    "Não foi possível atualizar a temperatura de todas as fichas: {}",
+                    error
+                )),
             }
-            master_error.set(String::new());
             master_survival_saving.set(false);
         });
     };
@@ -1090,24 +1233,29 @@ fn SheetApp(
         let error_signal = master_error;
 
         spawn_local(async move {
-            let total = targets.len();
-            for (character, _) in targets {
-                if let Err(error) = cloud::update_character_as_master(
-                    &auth_session,
-                    &character.id,
-                    &character.name,
-                    character.portrait_path.as_deref(),
-                    character.sheet_data.clone(),
-                ).await {
-                    error_signal.set(format!(
-                        "Não foi possível salvar todas as fichas. Erro na ficha de {}: {}",
-                        character.name, error
-                    ));
-                    saving_signal.set(false);
-                    return;
+            let characters = targets.into_iter().map(|(character, _)| character).collect::<Vec<_>>();
+            let total = characters.len();
+            match update_master_characters_concurrently(&auth_session, characters).await {
+                Ok(results) => {
+                    let failures = results.into_iter()
+                        .filter_map(|(character, result)| result.err().map(|error| {
+                            format!("{}: {}", character.name, error)
+                        }))
+                        .collect::<Vec<_>>();
+                    if failures.is_empty() {
+                        error_signal.set(format!("{} ficha(s) salva(s) na nuvem.", total));
+                    } else {
+                        error_signal.set(format!(
+                            "Não foi possível salvar todas as fichas: {}",
+                            failures.join("; ")
+                        ));
+                    }
                 }
+                Err(error) => error_signal.set(format!(
+                    "Não foi possível salvar todas as fichas: {}",
+                    error
+                )),
             }
-            error_signal.set(format!("{} ficha(s) salva(s) na nuvem.", total));
             saving_signal.set(false);
         });
     };
@@ -1133,7 +1281,7 @@ fn SheetApp(
         let error_signal = master_error;
 
         spawn_local(async move {
-            for (mut character, _) in targets {
+            let characters = targets.into_iter().map(|(mut character, _)| {
                 if let Some(object) = character.sheet_data.as_object_mut() {
                     let hunger = object.get("hunger_state")
                         .and_then(serde_json::Value::as_str)
@@ -1156,34 +1304,43 @@ fn SheetApp(
                         )),
                     );
                 }
+                character
+            }).collect::<Vec<_>>();
 
-                match cloud::update_character_as_master(
-                    &auth_session,
-                    &character.id,
-                    &character.name,
-                    character.portrait_path.as_deref(),
-                    character.sheet_data.clone(),
-                ).await {
-                    Ok(()) => {
-                        let updated = character.clone();
+            match update_master_characters_concurrently(&auth_session, characters).await {
+                Ok(results) => {
+                    let succeeded = results.iter().any(|(_, result)| result.is_ok());
+                    if succeeded {
                         roster_signal.update(|items| {
-                            if let Some(entry) = items.iter_mut().find(|(item, _)| item.id == updated.id) {
-                                entry.0 = updated;
+                            for (updated, result) in &results {
+                                if result.is_ok() {
+                                    if let Some(entry) = items.iter_mut().find(|(item, _)| item.id == updated.id) {
+                                        entry.0 = updated.clone();
+                                    }
+                                }
                             }
                         });
                         roster_revision_signal.update(|revision| *revision = revision.wrapping_add(1));
                     }
-                    Err(error) => {
+                    let failures = results.into_iter()
+                        .filter_map(|(character, result)| result.err().map(|error| {
+                            format!("{}: {}", character.name, error)
+                        }))
+                        .collect::<Vec<_>>();
+                    if failures.is_empty() {
+                        error_signal.set("Um dia se passou: fome e sede avançaram para todos os jogadores.".to_string());
+                    } else {
                         error_signal.set(format!(
-                            "O tempo avançou parcialmente. Não foi possível salvar a ficha de {}: {}",
-                            character.name, error
+                            "O tempo avançou parcialmente. Não foi possível salvar: {}",
+                            failures.join("; ")
                         ));
-                        advancing_signal.set(false);
-                        return;
                     }
                 }
+                Err(error) => error_signal.set(format!(
+                    "O tempo não pôde ser sincronizado: {}",
+                    error
+                )),
             }
-            error_signal.set("Um dia se passou: fome e sede avançaram para todos os jogadores.".to_string());
             advancing_signal.set(false);
         });
     };
