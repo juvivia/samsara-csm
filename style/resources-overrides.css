@@ -1948,7 +1948,21 @@ input[type="number"]::-webkit-outer-spin-button {
     transition:
         border-color 210ms cubic-bezier(.2, .7, .2, 1),
         background-color 210ms cubic-bezier(.2, .7, .2, 1),
+        transform 210ms cubic-bezier(.2, .7, .2, 1),
         box-shadow 210ms cubic-bezier(.2, .7, .2, 1);
+}
+
+@media (hover: none) and (pointer: coarse) {
+    .skill-item-list > .skill-entry:active,
+    .skill-item-list > .skill-folder:active {
+        z-index: 1;
+        transform: translateY(-2px) scale(1.015);
+        border-color: var(--theme-c-b4d1c2);
+        background-color: color-mix(in srgb, var(--theme-c-b4d1c2) 10%, var(--theme-c-1a2422));
+        box-shadow:
+            0 0 0 1px color-mix(in srgb, var(--theme-c-b4d1c2) 48%, transparent),
+            0 5px 16px color-mix(in srgb, var(--theme-c-b4d1c2) 22%, transparent);
+    }
 }
 
 /* Inserção: uma linha luminosa aparece exatamente antes/depois do card. */
