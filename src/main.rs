@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use js_sys::Uint8Array;
@@ -369,6 +370,28 @@ fn default_conditions() -> Vec<ConditionEntry> {
     ]
 }
 
+fn conditions_library_from_characters<'a>(
+    characters: impl IntoIterator<Item = &'a cloud::CloudCharacter>,
+) -> Vec<ConditionEntry> {
+    let mut library = default_conditions();
+    for character in characters {
+        let parsed = character.sheet_data.get("conditions")
+            .and_then(|value| serde_json::from_value::<Vec<ConditionEntry>>(value.clone()).ok())
+            .filter(|items| !items.is_empty())
+            .unwrap_or_else(default_conditions);
+        for condition in parsed {
+            if condition.name.eq_ignore_ascii_case("cagada") {
+                continue;
+            }
+            if !library.iter().any(|existing| existing.name.eq_ignore_ascii_case(&condition.name)) {
+                library.push(condition);
+            }
+        }
+    }
+    library.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    library
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct SkillEntry {
     name: String,
@@ -722,6 +745,7 @@ fn SheetApp(
     let master_survival_saving = RwSignal::new(false);
     let master_roster_polling = RwSignal::new(false);
     let master_roster_revision = RwSignal::new(0u64);
+    let conditions_last_refreshed = RwSignal::new(js_sys::Date::now());
     let master_error = RwSignal::new(String::new());
     let master_delete_pending = RwSignal::new(String::new());
     let master_mode = RwSignal::new(initial_master_mode);
@@ -896,6 +920,8 @@ fn SheetApp(
         master_loading.set(true);
         master_error.set(String::new());
         let current_session = session.get();
+        let library_signal = conditions_library.clone();
+        let last_refreshed = conditions_last_refreshed;
         spawn_local(async move {
             match cloud::list_all_characters(&current_session).await {
                 Ok(characters) => {
@@ -941,21 +967,13 @@ fn SheetApp(
                         };
                         cards.push((character, portrait));
                     }
-                    let mut library = default_conditions();
-                    for (character, _) in &cards {
-                        let parsed = character.sheet_data.get("conditions")
-                            .and_then(|value| serde_json::from_value::<Vec<ConditionEntry>>(value.clone()).ok())
-                            .filter(|items| !items.is_empty())
-                            .unwrap_or_else(default_conditions);
-                        for condition in parsed {
-                            if condition.name.eq_ignore_ascii_case("cagada") { continue; }
-                            if !library.iter().any(|existing| existing.name.eq_ignore_ascii_case(&condition.name)) {
-                                library.push(condition);
-                            }
-                        }
+                    let library = conditions_library_from_characters(
+                        cards.iter().map(|(character, _)| character),
+                    );
+                    if library_signal.get_untracked() != library {
+                        library_signal.set(library);
                     }
-                    library.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-                    conditions_library.set(library);
+                    last_refreshed.set(js_sys::Date::now());
                     if let Some((first, _)) = cards.first() {
                         master_temperature.set(first.sheet_data.get("temperature")
                             .and_then(serde_json::Value::as_i64).unwrap_or(20) as i32);
@@ -1229,6 +1247,10 @@ fn SheetApp(
     let poll_master_advancing = master_advancing_time.clone();
     let poll_master_survival_saving = master_survival_saving.clone();
     let poll_is_master = is_master;
+    let poll_conditions_busy = Rc::new(Cell::new(false));
+    let poll_conditions_last_refreshed = conditions_last_refreshed;
+    let poll_player_sheet_busy = Rc::new(Cell::new(false));
+    let poll_player_combat_busy = Rc::new(Cell::new(false));
     let poll_callback = Closure::wrap(Box::new(move || {
         if poll_is_master {
             // Mantém os cartões do Painel do Mestre sincronizados com as fichas
@@ -1261,45 +1283,54 @@ fn SheetApp(
                             && !busy_survival.get_untracked();
 
                         if can_apply {
-                            roster_signal.update(|current| {
-                                for (character, _) in current.iter_mut() {
-                                    if let Some(latest) = latest_characters.iter()
-                                        .find(|item| item.id == character.id)
-                                    {
-                                        if character.name != latest.name || character.sheet_data != latest.sheet_data {
-                                            character.name = latest.name.clone();
-                                            character.sheet_data = latest.sheet_data.clone();
+                            let current = roster_signal.get_untracked();
+                            let changed = current.iter().any(|(character, _)| {
+                                latest_characters.iter()
+                                    .find(|item| item.id == character.id)
+                                    .is_some_and(|latest| {
+                                        character.name != latest.name
+                                            || character.sheet_data != latest.sheet_data
+                                    })
+                            });
+                            if changed {
+                                roster_signal.update(|current| {
+                                    for (character, _) in current.iter_mut() {
+                                        if let Some(latest) = latest_characters.iter()
+                                            .find(|item| item.id == character.id)
+                                        {
+                                            if character.name != latest.name || character.sheet_data != latest.sheet_data {
+                                                character.name = latest.name.clone();
+                                                character.sheet_data = latest.sheet_data.clone();
+                                            }
                                         }
                                     }
-                                }
-                            });
+                                });
+                            }
                         }
                     }
                     polling_signal.set(false);
                 });
             }
 
-            if poll_master_mode.get_untracked() && poll_tab.get_untracked() == 4 {
+            if poll_master_mode.get_untracked()
+                && poll_tab.get_untracked() == 4
+                && js_sys::Date::now() - poll_conditions_last_refreshed.get_untracked() >= 30_000.0
+                && !poll_conditions_busy.replace(true)
+            {
                 let current_session = poll_session.get_untracked();
                 let library_signal = poll_conditions.clone();
+                let polling_signal = poll_conditions_busy.clone();
+                let refreshed_at = poll_conditions_last_refreshed;
+                refreshed_at.set(js_sys::Date::now());
                 spawn_local(async move {
                     if let Ok(characters) = cloud::list_all_characters(&current_session).await {
-                        let mut library = default_conditions();
-                        for character in characters {
-                            let parsed = character.sheet_data.get("conditions")
-                                .and_then(|value| serde_json::from_value::<Vec<ConditionEntry>>(value.clone()).ok())
-                                .filter(|items| !items.is_empty())
-                                .unwrap_or_else(default_conditions);
-                            for condition in parsed {
-                                if condition.name.eq_ignore_ascii_case("cagada") { continue; }
-                                if !library.iter().any(|existing| existing.name.eq_ignore_ascii_case(&condition.name)) {
-                                    library.push(condition);
-                                }
-                            }
+                        let library = conditions_library_from_characters(&characters);
+                        if library_signal.get_untracked() != library {
+                            library_signal.set(library);
                         }
-                        library.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-                        library_signal.set(library);
+                        refreshed_at.set(js_sys::Date::now());
                     }
+                    polling_signal.set(false);
                 });
             }
             return;
@@ -1317,46 +1348,61 @@ fn SheetApp(
         let sheet_session = current_session.clone();
         let sheet_character_id = current_character_id.clone();
         let sheet_signal = poll_sheet.clone();
-        spawn_local(async move {
-            if let Ok(Some(latest_character)) = cloud::load_character(&sheet_session).await {
-                if latest_character.id == sheet_character_id {
-                    if let Ok(remote_sheet) = serde_json::from_value::<Sheet>(latest_character.sheet_data) {
-                        sheet_signal.update(|current_sheet| {
-                            if current_sheet.hunger_state != remote_sheet.hunger_state
+        if !poll_player_sheet_busy.replace(true) {
+            let polling_signal = poll_player_sheet_busy.clone();
+            spawn_local(async move {
+                if let Ok(Some(latest_character)) = cloud::load_character(&sheet_session).await {
+                    if latest_character.id == sheet_character_id {
+                        if let Ok(remote_sheet) = serde_json::from_value::<Sheet>(latest_character.sheet_data) {
+                            let current_sheet = sheet_signal.get_untracked();
+                            let changed = current_sheet.hunger_state != remote_sheet.hunger_state
                                 || current_sheet.thirst_state != remote_sheet.thirst_state
-                                || current_sheet.temperature != remote_sheet.temperature
-                            {
-                                current_sheet.hunger_state = remote_sheet.hunger_state.clone();
-                                current_sheet.thirst_state = remote_sheet.thirst_state.clone();
-                                current_sheet.temperature = remote_sheet.temperature;
+                                || current_sheet.temperature != remote_sheet.temperature;
+                            if changed {
+                                sheet_signal.update(|current_sheet| {
+                                    current_sheet.hunger_state = remote_sheet.hunger_state.clone();
+                                    current_sheet.thirst_state = remote_sheet.thirst_state.clone();
+                                    current_sheet.temperature = remote_sheet.temperature;
+                                });
                             }
-                        });
+                        }
                     }
                 }
-            }
-        });
+                polling_signal.set(false);
+            });
+        }
 
-        let popup = poll_popup.clone();
-        let popup_key = poll_key.clone();
-        spawn_local(async move {
-            match cloud::load_combat_state(&current_session).await {
-                Ok(Some(state)) if state.is_active => {
-                    if let Some(current) = state.turn_order.get(state.current_index) {
-                        if current.character_id == current_character_id {
-                            let key = format!("{}:{}:{}", state.round, state.current_index, current.character_id);
-                            turn_popup_participant.set(Some(current.clone()));
-                            if popup_key.get_untracked() != key {
-                                popup_key.set(key);
-                                popup.set(true);
+        if !poll_player_combat_busy.replace(true) {
+            let polling_signal = poll_player_combat_busy.clone();
+            let popup = poll_popup.clone();
+            let popup_key = poll_key.clone();
+            let popup_participant = turn_popup_participant.clone();
+            spawn_local(async move {
+                match cloud::load_combat_state(&current_session).await {
+                    Ok(Some(state)) if state.is_active => {
+                        if let Some(current) = state.turn_order.get(state.current_index) {
+                            if current.character_id == current_character_id {
+                                let key = format!("{}:{}:{}", state.round, state.current_index, current.character_id);
+                                if popup_participant.get_untracked().as_ref() != Some(current) {
+                                    popup_participant.set(Some(current.clone()));
+                                }
+                                if popup_key.get_untracked() != key {
+                                    popup_key.set(key);
+                                    popup.set(true);
+                                }
+                            } else if popup.get_untracked() {
+                                popup.set(false);
                             }
-                        } else {
+                        } else if popup.get_untracked() {
                             popup.set(false);
                         }
-                    } else { popup.set(false); }
+                    }
+                    _ if popup.get_untracked() => popup.set(false),
+                    _ => {}
                 }
-                _ => popup.set(false),
-            }
-        });
+                polling_signal.set(false);
+            });
+        }
     }) as Box<dyn FnMut()>);
     let poll_window = web_sys::window();
     let poll_interval = poll_window.as_ref().and_then(|window| {
