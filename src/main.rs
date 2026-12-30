@@ -975,16 +975,18 @@ fn SheetApp(
         spawn_local(async move {
             let result = async {
                 cloud::save_master_notes(&current_session, &notes).await?;
-                let mut saved_cards = Vec::new();
-                for card in cards {
+                for (index, card) in cards.into_iter().enumerate() {
                     if card.id.is_empty() {
-                        saved_cards.push(cloud::create_combat_card(&current_session, &card).await?);
+                        let created = cloud::create_combat_card(&current_session, &card).await?;
+                        combat_cards.update(|items| {
+                            if let Some(item) = items.get_mut(index) {
+                                item.id = created.id.clone();
+                            }
+                        });
                     } else {
                         cloud::update_combat_card(&current_session, &card).await?;
-                        saved_cards.push(card);
                     }
                 }
-                combat_cards.set(saved_cards);
                 Ok::<(), String>(())
             }.await;
             match result {
@@ -2985,6 +2987,7 @@ fn SheetApp(
                         stats=combat_card_stats
                         form_open=combat_card_form_open
                         loading=combat_cards_loading
+                        saving=combat_cards_saving
                         error=combat_cards_error
                         session=session
                     />

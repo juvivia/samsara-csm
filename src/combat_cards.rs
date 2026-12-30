@@ -14,13 +14,14 @@ pub(crate) fn CombatCards(
     stats: RwSignal<[i32; 5]>,
     form_open: RwSignal<bool>,
     loading: RwSignal<bool>,
+    saving: RwSignal<bool>,
     error: RwSignal<String>,
     session: RwSignal<auth::AuthSession>,
 ) -> impl IntoView {
     view! {
         <section class="master-combat-sheets">
             <h2>"Combate"</h2>
-            <button type="button" class="resource-edit combat-add-button" on:click=move |_| {
+            <button type="button" class="resource-edit combat-add-button" disabled=move || saving.get() on:click=move |_| {
                 form_open.update(|open| *open = !*open);
                 card_name.set(String::new()); stats.set([0;5]);
                 pv.set(10); pv_max.set(10);
@@ -78,7 +79,7 @@ pub(crate) fn CombatCards(
                             </div>
                         </div>
                     </div>
-                    <button type="submit">"Criar ficha"</button>
+                    <button type="submit" disabled=move || saving.get()>"Criar ficha"</button>
                 </form>
             </Show>
             <Show when=move || !error.get().is_empty()><p class="auth-error">{move || error.get()}</p></Show>
@@ -127,7 +128,7 @@ pub(crate) fn CombatCards(
                                     <button type="button" on:click=move |_| cards.update(|items| if let Some(c)=items.get_mut(idx) { c.pm=c.pm.saturating_add(5); })>"≫"</button>
                                 </div>
                             </div>
-                            <button type="button" class="inventory-icon-button inventory-delete-icon master-delete-icon" aria-label="Excluir ficha de combate" title="Excluir ficha de combate" on:click=move |_| {
+                            <button type="button" class="inventory-icon-button inventory-delete-icon master-delete-icon" aria-label="Excluir ficha de combate" title="Excluir ficha de combate" disabled=move || saving.get() on:click=move |_| {
                                 let id=remove_id.clone();
                                 if id.is_empty() { cards.update(|items| { if idx<items.len() { items.remove(idx); } }); }
                                 else {
