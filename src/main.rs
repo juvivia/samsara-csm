@@ -321,6 +321,7 @@ fn save_sheet(sheet: &Sheet) {
 }
 
 const MASTER_REQUEST_CONCURRENCY: usize = 4;
+const SESSION_REFRESH_INTERVAL_MS: i32 = 45 * 60 * 1000;
 
 async fn update_master_characters_concurrently(
     session: &auth::AuthSession,
@@ -1551,6 +1552,38 @@ fn SheetApp(
         });
     }
     poll_callback.forget();
+
+    let refresh_busy = Rc::new(Cell::new(false));
+    let refresh_callback = Closure::wrap(Box::new(move || {
+        if refresh_busy.replace(true) {
+            return;
+        }
+        let session_signal = session;
+        let status_signal = save_status;
+        let busy_signal = refresh_busy.clone();
+        spawn_local(async move {
+            match auth::refresh_session().await {
+                Ok(refreshed_session) => session_signal.set(refreshed_session),
+                Err(error) => status_signal.set(format!("Não foi possível renovar a sessão: {}", error)),
+            }
+            busy_signal.set(false);
+        });
+    }) as Box<dyn FnMut()>);
+    let refresh_window = web_sys::window();
+    let refresh_interval = refresh_window.as_ref().and_then(|window| {
+        window.set_interval_with_callback_and_timeout_and_arguments_0(
+            refresh_callback.as_ref().unchecked_ref(),
+            SESSION_REFRESH_INTERVAL_MS,
+        ).ok()
+    });
+    if let Some(interval) = refresh_interval {
+        on_cleanup(move || {
+            if let Some(window) = web_sys::window() {
+                window.clear_interval_with_handle(interval);
+            }
+        });
+    }
+    refresh_callback.forget();
 
     let skill_items = move || load_skill_items(&sheet.get().abilities);
 
