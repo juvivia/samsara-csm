@@ -1935,6 +1935,7 @@ fn SheetApp(
                         let entry_name_for_drop = entry.name.clone();
                         let entry_name_for_indicator_before = entry.name.clone();
                         let entry_name_for_indicator_after = entry.name.clone();
+                        let entry_name_for_indicator_merge = entry.name.clone();
                         let entry_name_for_remove = entry.name.clone();
                         let entry_name_for_edit = entry.name.clone();
                         let entry_name_for_save = entry.name.clone();
@@ -1969,7 +1970,7 @@ fn SheetApp(
                                     }
                                     class:skill-drop-before=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Before(name)) if name == &entry_name_for_indicator_before)
                                     class:skill-drop-after=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::After(name)) if name == &entry_name_for_indicator_after)
-                                    class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &entry_name_for_indicator_before)
+                                    class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &entry_name_for_indicator_merge)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if let Some(data) = ev.data_transfer() {
                                             let _ = data.set_data("text/plain", &entry_name_for_drag);
@@ -2087,6 +2088,7 @@ fn SheetApp(
                             let folder_name_for_drag = entry.name.clone();
                             let folder_name_for_indicator_before = entry.name.clone();
                             let folder_name_for_indicator_after = entry.name.clone();
+                            let folder_name_for_indicator_merge = entry.name.clone();
                             let folder_name_for_description = entry.name.clone();
                             let folder_name_for_rename = entry.name.clone();
                             let folder_name_for_remove = entry.name.clone();
@@ -2121,7 +2123,7 @@ fn SheetApp(
                                     }
                                     class:skill-drop-before=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Before(name)) if name == &folder_name_for_indicator_before)
                                     class:skill-drop-after=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::After(name)) if name == &folder_name_for_indicator_after)
-                                    class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &folder_name_for_indicator_before)
+                                    class:skill-drop-merge=move || matches!(skill_drop_position.get().as_ref(), Some(SkillDropPreview::Merge(name)) if name == &folder_name_for_indicator_merge)
                                     on:dragstart=move |ev: web_sys::DragEvent| {
                                         if !is_expanded {
                                             if let Some(data) = ev.data_transfer() {
