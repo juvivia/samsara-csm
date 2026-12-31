@@ -1376,7 +1376,7 @@ fn SheetApp(
         viewing_as_master.set(false);
     };
 
-    let switch_player_character: Callback<cloud::CloudCharacter> = Callback::new(move |target: cloud::CloudCharacter| {
+    let switch_player_character: Callback<cloud::CloudCharacter> = Callback::new({
         let sheet_signal = sheet.clone();
         let session_signal = session.clone();
         let character_id_signal = character_id.clone();
@@ -1498,7 +1498,7 @@ fn SheetApp(
         }
     });
 
-    let create_player_character: Callback<()> = Callback::new(move |_| {
+    let create_player_character: Callback<()> = Callback::new({
         let sheet_signal = sheet.clone();
         let session_signal = session.clone();
         let character_id_signal = character_id.clone();
@@ -1516,7 +1516,7 @@ fn SheetApp(
         let skill_form_open_signal = skill_form_open.clone();
         let tab_signal = tab.clone();
 
-        move || {
+        move |_| {
             if saving_signal.get_untracked() || viewing_as_master.get_untracked() {
                 return;
             }
