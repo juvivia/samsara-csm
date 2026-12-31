@@ -1376,7 +1376,7 @@ fn SheetApp(
         viewing_as_master.set(false);
     };
 
-    let switch_player_character: Rc<dyn Fn(cloud::CloudCharacter)> = {
+    let switch_player_character: Callback<cloud::CloudCharacter> = Callback::new(move |target: cloud::CloudCharacter| {
         let sheet_signal = sheet.clone();
         let session_signal = session.clone();
         let character_id_signal = character_id.clone();
@@ -1394,7 +1394,7 @@ fn SheetApp(
         let skill_form_open_signal = skill_form_open.clone();
         let tab_signal = tab.clone();
 
-        Rc::new(move |target: cloud::CloudCharacter| {
+        move |target: cloud::CloudCharacter| {
             let current_id = character_id_signal.get_untracked();
             if target.id == current_id {
                 tab_signal.set(0);
@@ -1495,10 +1495,10 @@ fn SheetApp(
                 }
                 saving_signal.set(false);
             });
-        })
-    };
+        }
+    });
 
-    let create_player_character: Rc<dyn Fn()> = {
+    let create_player_character: Callback<()> = Callback::new(move |_| {
         let sheet_signal = sheet.clone();
         let session_signal = session.clone();
         let character_id_signal = character_id.clone();
@@ -1516,7 +1516,7 @@ fn SheetApp(
         let skill_form_open_signal = skill_form_open.clone();
         let tab_signal = tab.clone();
 
-        Rc::new(move || {
+        move || {
             if saving_signal.get_untracked() || viewing_as_master.get_untracked() {
                 return;
             }
@@ -1599,8 +1599,8 @@ fn SheetApp(
                 }
                 saving_signal.set(false);
             });
-        })
-    };
+        }
+    });
 
     // Os jogadores consultam o estado compartilhado periodicamente para receber o aviso.
     let poll_session = session.clone();
@@ -3900,7 +3900,7 @@ fn SheetApp(
                                 type="button"
                                 class="player-sheet-create"
                                 disabled=move || saving.get()
-                                on:click=move |_| create_player_character()
+                                on:click=move |_| create_player_character.run(())
                             >
                                 <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                                     <path d="M12 5v14M5 12h14"/>
@@ -3933,7 +3933,7 @@ fn SheetApp(
                                             class="player-sheet-card"
                                             class:active=move || character_id.get() == card_id
                                             disabled=move || saving.get()
-                                            on:click=move |_| switch_action(target.clone())
+                                            on:click=move |_| switch_action.run(target.clone())
                                         >
                                             <div class="player-sheet-portrait">{portrait_view}</div>
                                             <div class="player-sheet-info">
