@@ -828,6 +828,7 @@ fn SheetApp(
     let selected_theme = RwSignal::new(load_color_theme(&character_id.get()));
     let theme_picker_open = RwSignal::new(false);
     let viewing_as_master = RwSignal::new(false);
+    let viewing_master_owner_id = RwSignal::new(None::<String>);
     let master_characters = RwSignal::new(Vec::<(cloud::CloudCharacter, Option<String>)>::new());
     let master_profiles = RwSignal::new(Vec::<cloud::CloudProfile>::new());
     let master_temperature = RwSignal::new(20i32);
@@ -1385,6 +1386,7 @@ fn SheetApp(
             }
         }
         viewing_as_master.set(false);
+        viewing_master_owner_id.set(None);
     };
 
     let switch_player_character: Callback<cloud::CloudCharacter> = Callback::new({
@@ -1394,6 +1396,7 @@ fn SheetApp(
         let save_status_signal = save_status.clone();
         let saving_signal = saving.clone();
         let player_characters_signal = player_characters.clone();
+        let master_characters_signal = master_characters.clone();
         let own_sheet_signal = own_sheet.clone();
         let own_character_id_signal = own_character_id.clone();
         let own_portrait_path_signal = own_portrait_path.clone();
@@ -1411,9 +1414,10 @@ fn SheetApp(
                 tab_signal.set(0);
                 return;
             }
-            if saving_signal.get_untracked() || viewing_as_master.get_untracked() {
+            if saving_signal.get_untracked() {
                 return;
             }
+            let is_master_view = viewing_as_master.get_untracked();
 
             let current_sheet = sheet_signal.get_untracked();
             let current_data = match serde_json::to_value(&current_sheet) {
@@ -1432,26 +1436,49 @@ fn SheetApp(
             save_status_signal.set("Salvando a ficha atual antes da troca...".to_string());
 
             spawn_local(async move {
-                let result = cloud::update_character(
-                    &current_session,
-                    &current_id,
-                    &current_name,
-                    current_sheet.portrait_path.as_deref(),
-                    current_data.clone(),
-                ).await;
+                let result = if is_master_view {
+                    cloud::update_character_as_master(
+                        &current_session,
+                        &current_id,
+                        &current_name,
+                        current_sheet.portrait_path.as_deref(),
+                        current_data.clone(),
+                    ).await
+                } else {
+                    cloud::update_character(
+                        &current_session,
+                        &current_id,
+                        &current_name,
+                        current_sheet.portrait_path.as_deref(),
+                        current_data.clone(),
+                    ).await
+                };
 
                 match result {
                     Ok(()) => {
-                        player_characters_signal.update(|items| {
-                            if let Some((stored, thumbnail)) = items.iter_mut()
-                                .find(|(stored, _)| stored.id == current_id)
-                            {
-                                stored.name = current_name.clone();
-                                stored.sheet_data = current_data.clone();
-                                stored.portrait_path = current_sheet.portrait_path.clone();
-                                *thumbnail = current_portrait_url.clone();
-                            }
-                        });
+                        if is_master_view {
+                            master_characters_signal.update(|items| {
+                                if let Some((stored, thumbnail)) = items.iter_mut()
+                                    .find(|(stored, _)| stored.id == current_id)
+                                {
+                                    stored.name = current_name.clone();
+                                    stored.sheet_data = current_data.clone();
+                                    stored.portrait_path = current_sheet.portrait_path.clone();
+                                    *thumbnail = current_portrait_url.clone();
+                                }
+                            });
+                        } else {
+                            player_characters_signal.update(|items| {
+                                if let Some((stored, thumbnail)) = items.iter_mut()
+                                    .find(|(stored, _)| stored.id == current_id)
+                                {
+                                    stored.name = current_name.clone();
+                                    stored.sheet_data = current_data.clone();
+                                    stored.portrait_path = current_sheet.portrait_path.clone();
+                                    *thumbnail = current_portrait_url.clone();
+                                }
+                            });
+                        }
 
                         let mut loaded = serde_json::from_value::<Sheet>(target.sheet_data.clone())
                             .unwrap_or_default();
@@ -1467,11 +1494,13 @@ fn SheetApp(
 
                         sheet_signal.set(loaded.clone());
                         character_id_signal.set(target.id.clone());
-                        own_sheet_signal.set(loaded);
-                        own_character_id_signal.set(target.id.clone());
-                        own_portrait_path_signal.set(normal_path.clone());
-                        own_critical_portrait_path_signal.set(critical_path.clone());
-                        save_active_character_id(&user_id, &target.id);
+                        if !is_master_view {
+                            own_sheet_signal.set(loaded);
+                            own_character_id_signal.set(target.id.clone());
+                            own_portrait_path_signal.set(normal_path.clone());
+                            own_critical_portrait_path_signal.set(critical_path.clone());
+                            save_active_character_id(&user_id, &target.id);
+                        }
 
                         portrait_url_signal.set(None);
                         critical_portrait_url_signal.set(None);
@@ -1494,7 +1523,9 @@ fn SheetApp(
                             });
                         }
 
-                        selected_theme_signal.set(load_color_theme(&target.id));
+                        if !is_master_view {
+                            selected_theme_signal.set(load_color_theme(&target.id));
+                        }
                         resource_editing_signal.set(false);
                         skill_form_open_signal.set(false);
                         tab_signal.set(0);
@@ -2812,9 +2843,7 @@ fn SheetApp(
                     <button class:active=move || tab.get() == 0 on:click=move |_| tab.set(0)>"Personagem"</button>
                     <button class:active=move || tab.get() == 1 on:click=move |_| tab.set(1)>"Habilidades"</button>
                     <button class:active=move || tab.get() == 2 on:click=move |_| tab.set(2)>"Inventário"</button>
-                    <Show when=move || !viewing_as_master.get()>
-                        <button class:active=move || tab.get() == 3 on:click=move |_| tab.set(3)>"Fichas"</button>
-                    </Show>
+                    <button class:active=move || tab.get() == 3 on:click=move |_| tab.set(3)>"Fichas"</button>
                 </Show>
                 <Show when=move || master_mode.get()>
                     <button class:active=move || tab.get() == 3 on:click=move |_| { tab.set(3); load_master_roster(); }>"Mestre"</button>
@@ -3006,6 +3035,7 @@ fn SheetApp(
                                                 portrait_url.set(None);
                                                 critical_portrait_url.set(None);
                                                 viewing_as_master.set(true);
+                                                viewing_master_owner_id.set(Some(current.user_id.clone()));
                                                 master_mode.set(false);
                                                 tab.set(0);
                                                 if let Some(path) = normal_path {
@@ -3943,28 +3973,41 @@ fn SheetApp(
 
                 </Show>
 
-                <Show when=move || tab.get() == 3 && !master_mode.get() && !viewing_as_master.get()>
+                <Show when=move || tab.get() == 3 && !master_mode.get()>
                     <section class="player-sheets-panel">
                         <div class="player-sheets-heading">
                             <div>
                                 <h2>"Fichas"</h2>
                                 <p>"Escolha um personagem ou crie uma nova ficha para esta conta."</p>
                             </div>
-                            <button
-                                type="button"
-                                class="player-sheet-create"
-                                disabled=move || saving.get()
-                                on:click=move |_| create_sheet_confirmation_open.set(true)
-                            >
-                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                                    <path d="M12 5v14M5 12h14"/>
-                                </svg>
-                                "Criar nova ficha"
-                            </button>
+                            <Show when=move || !viewing_as_master.get()>
+                                <button
+                                    type="button"
+                                    class="player-sheet-create"
+                                    disabled=move || saving.get()
+                                    on:click=move |_| create_sheet_confirmation_open.set(true)
+                                >
+                                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                                        <path d="M12 5v14M5 12h14"/>
+                                    </svg>
+                                    "Criar nova ficha"
+                                </button>
+                            </Show>
                         </div>
+                        <Show when=move || viewing_as_master.get()>
+                            <p class="player-sheets-hint">"Visualizando as fichas desta conta em modo Mestre."</p>
+                        </Show>
                         <div class="player-sheet-list">
                             {move || {
-                                player_characters.get().into_iter().map(|(character, portrait)| {
+                                let characters = if viewing_as_master.get() {
+                                    let owner_id = viewing_master_owner_id.get();
+                                    master_characters.get().into_iter()
+                                        .filter(|(character, _)| owner_id.as_deref() == Some(character.user_id.as_str()))
+                                        .collect::<Vec<_>>()
+                                } else {
+                                    player_characters.get()
+                                };
+                                characters.into_iter().map(|(character, portrait)| {
                                     let target = character.clone();
                                     let card_id = character.id.clone();
                                     let active_badge_id = card_id.clone();
@@ -4005,7 +4048,9 @@ fn SheetApp(
                                 }).collect_view()
                             }}
                         </div>
-                        <p class="player-sheets-hint">"Ao trocar de personagem, as alterações da ficha atual são salvas automaticamente."</p>
+                        <Show when=move || !viewing_as_master.get()>
+                            <p class="player-sheets-hint">"Ao trocar de personagem, as alterações da ficha atual são salvas automaticamente."</p>
+                        </Show>
                     </section>
                 </Show>
 

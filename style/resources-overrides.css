@@ -2286,3 +2286,7 @@ input[type="number"]::-webkit-outer-spin-button {
     opacity: .55;
     cursor: wait;
 }
+
+.player-sheets-panel > .player-sheets-hint {
+    margin: -7px 0 2px;
+}
