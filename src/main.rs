@@ -788,6 +788,7 @@ fn SheetApp(
     let character_id = RwSignal::new(character_id);
     let save_status = RwSignal::new(String::new());
     let saving = RwSignal::new(false);
+    let create_sheet_confirmation_open = RwSignal::new(false);
     let is_master = session.get_untracked().user.id == cloud::MASTER_UID;
     let initial_master_mode = if is_master {
         web_sys::window()
@@ -3900,7 +3901,7 @@ fn SheetApp(
                                 type="button"
                                 class="player-sheet-create"
                                 disabled=move || saving.get()
-                                on:click=move |_| create_player_character.run(())
+                                on:click=move |_| create_sheet_confirmation_open.set(true)
                             >
                                 <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                                     <path d="M12 5v14M5 12h14"/>
@@ -4004,6 +4005,44 @@ fn SheetApp(
                     </div>
                 </Show>
             </section>
+
+            <Show when=move || create_sheet_confirmation_open.get() && !master_mode.get() && !viewing_as_master.get()>
+                <div
+                    class="inventory-confirm-backdrop"
+                    role="presentation"
+                    on:click=move |_| create_sheet_confirmation_open.set(false)
+                >
+                    <div
+                        class="inventory-confirm-dialog"
+                        role="alertdialog"
+                        aria-modal="true"
+                        aria-labelledby="player-sheet-confirm-title"
+                        aria-describedby="player-sheet-confirm-message"
+                        on:click=|ev: web_sys::MouseEvent| ev.stop_propagation()
+                    >
+                        <h3 id="player-sheet-confirm-title">"Criar nova ficha?"</h3>
+                        <p id="player-sheet-confirm-message">
+                            "Uma nova ficha será criada nesta conta. A ficha atual será salva antes da criação."
+                        </p>
+                        <div class="inventory-confirm-actions">
+                            <button
+                                type="button"
+                                class="inventory-confirm-no"
+                                on:click=move |_| create_sheet_confirmation_open.set(false)
+                            >"Cancelar"</button>
+                            <button
+                                type="button"
+                                class="player-sheet-confirm-yes"
+                                disabled=move || saving.get()
+                                on:click=move |_| {
+                                    create_sheet_confirmation_open.set(false);
+                                    create_player_character.run(());
+                                }
+                            >"Criar ficha"</button>
+                        </div>
+                    </div>
+                </div>
+            </Show>
 
             <Show when=move || turn_popup_open.get() && !master_mode.get()>
                 <div class="turn-notification-backdrop" role="dialog" aria-modal="true" aria-label="Aviso de turno">

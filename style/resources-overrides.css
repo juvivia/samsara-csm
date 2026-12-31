@@ -2272,3 +2272,17 @@ input[type="number"]::-webkit-outer-spin-button {
         font-size: 13px;
     }
 }
+
+/* Botão de confirmação para criação de uma nova ficha. */
+.inventory-confirm-actions .player-sheet-confirm-yes {
+    border-color: var(--theme-c-b4d1c2);
+    background: color-mix(in srgb, var(--theme-c-b4d1c2) 15%, var(--theme-c-202a27));
+    color: var(--theme-c-e1e8e3);
+}
+.inventory-confirm-actions .player-sheet-confirm-yes:hover {
+    background: color-mix(in srgb, var(--theme-c-b4d1c2) 25%, var(--theme-c-202a27));
+}
+.inventory-confirm-actions .player-sheet-confirm-yes:disabled {
+    opacity: .55;
+    cursor: wait;
+}
