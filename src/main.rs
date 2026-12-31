@@ -1460,7 +1460,7 @@ fn SheetApp(
                         own_character_id_signal.set(target.id.clone());
                         own_portrait_path_signal.set(normal_path.clone());
                         own_critical_portrait_path_signal.set(critical_path.clone());
-                        store_active_character_id(&user_id, &target.id);
+                        save_active_character_id(&user_id, &target.id);
 
                         portrait_url_signal.set(None);
                         critical_portrait_url_signal.set(None);
@@ -1578,7 +1578,7 @@ fn SheetApp(
                                 own_character_id_signal.set(new_id.clone());
                                 own_portrait_path_signal.set(None);
                                 own_critical_portrait_path_signal.set(None);
-                                store_active_character_id(&user_id, &new_id);
+                                save_active_character_id(&user_id, &new_id);
 
                                 portrait_url_signal.set(None);
                                 critical_portrait_url_signal.set(None);
