@@ -1765,3 +1765,56 @@ body.turn-popup-scroll-lock {
         margin-left: auto;
     }
 }
+
+/* Separação das fichas por conta no painel do Mestre. */
+.master-account-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+.master-account-group {
+    min-width: 0;
+    padding: 13px;
+    border: 1px solid var(--theme-c-364148);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--theme-c-171d21) 74%, transparent);
+}
+.master-account-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 1px 2px 10px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--theme-c-364148);
+}
+.master-account-heading h3 {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--theme-c-b4d1c2);
+    font-size: 14px;
+    font-weight: 700;
+}
+.master-account-heading span {
+    flex: 0 0 auto;
+    color: var(--theme-c-859098);
+    font-size: 11px;
+}
+.master-account-empty {
+    margin: 0;
+    padding: 4px 2px;
+    color: var(--theme-c-859098);
+    font-size: 12px;
+}
+.master-account-group .master-character-list {
+    gap: 10px;
+}
+@media (max-width: 600px) {
+    .master-account-group {
+        padding: 10px;
+    }
+    .master-account-heading h3 {
+        font-size: 13px;
+    }
+}

@@ -829,6 +829,7 @@ fn SheetApp(
     let theme_picker_open = RwSignal::new(false);
     let viewing_as_master = RwSignal::new(false);
     let master_characters = RwSignal::new(Vec::<(cloud::CloudCharacter, Option<String>)>::new());
+    let master_profiles = RwSignal::new(Vec::<cloud::CloudProfile>::new());
     let master_temperature = RwSignal::new(20i32);
     let master_loading = RwSignal::new(false);
     let master_advancing_time = RwSignal::new(false);
@@ -1016,9 +1017,17 @@ fn SheetApp(
         let library_signal = conditions_library.clone();
         let last_refreshed = conditions_last_refreshed;
         spawn_local(async move {
+            let profiles_result = cloud::list_all_profiles(&current_session).await;
             match cloud::list_all_characters(&current_session).await {
                 Ok(characters) => {
                     let mut loading_errors = Vec::new();
+                    let profiles = match profiles_result {
+                        Ok(profiles) => profiles,
+                        Err(error) => {
+                            loading_errors.push(format!("Não foi possível carregar os nomes das contas: {}", error));
+                            Vec::new()
+                        }
+                    };
                     let mut character_portrait_paths = Vec::with_capacity(characters.len());
                     for mut character in characters {
                         // Limpeza pontual: remove a condição antiga "cagada" da ficha Aniez.
@@ -1118,6 +1127,7 @@ fn SheetApp(
                         master_temperature.set(first.sheet_data.get("temperature")
                             .and_then(serde_json::Value::as_i64).unwrap_or(20) as i32);
                     }
+                    master_profiles.set(profiles);
                     master_characters.set(cards);
                 }
                 Err(error) => master_error.set(error),
@@ -2885,8 +2895,44 @@ fn SheetApp(
                         <Show when=move || !master_error.get().is_empty()>
                             <p class="auth-error">{move || master_error.get()}</p>
                         </Show>
-                        <div class="master-character-list">
-                            {move || master_characters.get().into_iter().map(|(character, portrait)| {
+                        <div class="master-account-groups">
+                            {move || {
+                                let characters = master_characters.get();
+                                let mut accounts = master_profiles.get();
+                                for (character, _) in &characters {
+                                    if !accounts.iter().any(|profile| profile.id == character.user_id) {
+                                        let short_id = character.user_id.chars().take(8).collect::<String>();
+                                        accounts.push(cloud::CloudProfile {
+                                            id: character.user_id.clone(),
+                                            username: format!("Conta {}", short_id),
+                                        });
+                                    }
+                                }
+                                accounts.sort_by(|left, right| {
+                                    left.username.to_lowercase().cmp(&right.username.to_lowercase())
+                                });
+                                accounts.into_iter().map(|profile| {
+                                    let account_id = profile.id;
+                                    let account_name = profile.username;
+                                    let account_characters = characters.iter()
+                                        .filter(|(character, _)| character.user_id == account_id)
+                                        .cloned()
+                                        .collect::<Vec<_>>();
+                                    let character_count = account_characters.len();
+                                    view! {
+                                        <section class="master-account-group">
+                                            <div class="master-account-heading">
+                                                <h3>{account_name}</h3>
+                                                <span>{if character_count == 1 { "1 ficha".to_string() } else { format!("{} fichas", character_count) }}</span>
+                                            </div>
+                                            {if account_characters.is_empty() {
+                                                view! {
+                                                    <p class="master-account-empty">"Nenhuma ficha cadastrada."</p>
+                                                }.into_any()
+                                            } else {
+                                                view! {
+                                                    <div class="master-character-list">
+                                                        {account_characters.into_iter().map(|(character, portrait)| {
                                 let selected = character.clone();
                                 let delete_target = StoredValue::new(character.clone());
                                 let card_id = character.id.clone();
@@ -3010,7 +3056,14 @@ fn SheetApp(
                                         </div>
                                     </article>
                                 }
-                            }).collect_view()}
+                                                        }).collect_view()}
+                                                    </div>
+                                                }.into_any()
+                                            }}
+                                        </section>
+                                    }
+                                }).collect_view()
+                            }}
                         </div>
                     </section>
                 </Show>

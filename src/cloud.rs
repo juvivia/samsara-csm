@@ -20,6 +20,12 @@ pub struct CloudCharacter {
     pub user_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloudProfile {
+    pub id: String,
+    pub username: String,
+}
+
 
 
 /// Participante de um combate compartilhado.
@@ -223,6 +229,34 @@ pub async fn list_all_characters(
         let body = response.text().await.unwrap_or_default();
         return Err(format!("Erro ao listar fichas ({}): {}", status, body));
     }
+    response.json().await.map_err(|e| e.to_string())
+}
+
+pub async fn list_all_profiles(
+    session: &AuthSession,
+) -> Result<Vec<CloudProfile>, String> {
+    if session.user.id != MASTER_UID {
+        return Err("Acesso restrito à conta Mestre.".into());
+    }
+
+    let url = format!(
+        "{}/rest/v1/profiles?select=id,username&order=username.asc",
+        SUPABASE_URL
+    );
+    let response = Request::get(&url)
+        .header("apikey", SUPABASE_KEY)
+        .header("Authorization", &format!("Bearer {}", session.access_token))
+        .header("Cache-Control", "no-cache")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !response.ok() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Erro ao listar contas ({}): {}", status, body));
+    }
+
     response.json().await.map_err(|e| e.to_string())
 }
 
