@@ -2116,3 +2116,159 @@ input[type="number"]::-webkit-outer-spin-button {
         transform: none;
     }
 }
+
+
+/* Gerenciador de fichas próprias do jogador. */
+.player-sheets-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+.player-sheets-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+.player-sheets-heading h2 {
+    margin: 0 0 5px;
+}
+.player-sheets-heading p,
+.player-sheets-hint {
+    margin: 0;
+    color: var(--theme-c-859098);
+    font-size: 12px;
+    line-height: 1.5;
+}
+.player-sheet-create {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    padding: 10px 13px;
+    border: 1px solid var(--theme-c-b4d1c2);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--theme-c-b4d1c2) 10%, var(--theme-c-171d21));
+    color: var(--theme-c-e8f3ed);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.player-sheet-create:hover {
+    background: color-mix(in srgb, var(--theme-c-b4d1c2) 18%, var(--theme-c-171d21));
+}
+.player-sheet-create:disabled {
+    opacity: .55;
+    cursor: wait;
+}
+.player-sheet-list {
+    display: grid;
+    gap: 10px;
+}
+.player-sheet-card {
+    width: 100%;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 62px minmax(0, 1fr) auto 18px;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    border: 1px solid var(--theme-c-364148);
+    border-radius: 9px;
+    background: var(--theme-c-171d21);
+    color: var(--theme-c-e8e9e9);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease, background 140ms ease;
+}
+.player-sheet-card:hover,
+.player-sheet-card.active {
+    border-color: var(--theme-c-b4d1c2);
+    background: color-mix(in srgb, var(--theme-c-b4d1c2) 7%, var(--theme-c-171d21));
+}
+.player-sheet-card:disabled {
+    opacity: .65;
+    cursor: wait;
+}
+.player-sheet-portrait {
+    width: 62px;
+    height: 72px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    background: var(--theme-c-252a2d);
+}
+.player-sheet-portrait img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.player-sheet-no-portrait {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--theme-c-859098);
+}
+.player-sheet-info {
+    min-width: 0;
+}
+.player-sheet-info h3 {
+    margin: 0 0 5px;
+    overflow-wrap: anywhere;
+    color: var(--theme-c-e8e9e9);
+    font-size: 14px;
+}
+.player-sheet-info p {
+    margin: 0;
+    color: var(--theme-c-859098);
+    font-size: 11px;
+}
+.player-sheet-current {
+    padding: 5px 8px;
+    border: 1px solid color-mix(in srgb, var(--theme-c-b4d1c2) 55%, transparent);
+    border-radius: 999px;
+    color: var(--theme-c-b4d1c2);
+    font-size: 10px;
+    white-space: nowrap;
+}
+.player-sheet-chevron {
+    color: var(--theme-c-859098);
+}
+.player-sheets-hint {
+    margin-top: 1px;
+}
+.tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+    display: none;
+}
+.tabs button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+@media (max-width: 520px) {
+    .player-sheets-heading {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .player-sheet-create {
+        width: 100%;
+    }
+    .player-sheet-card {
+        grid-template-columns: 56px minmax(0, 1fr) auto 16px;
+        gap: 9px;
+        padding: 8px;
+    }
+    .player-sheet-portrait {
+        width: 56px;
+        height: 66px;
+    }
+    .player-sheet-info h3 {
+        font-size: 13px;
+    }
+}

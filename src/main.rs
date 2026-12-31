@@ -281,25 +281,27 @@ fn confirm_portrait_crop(
 
 async fn prepare_account(
     session: auth::AuthSession,
-) -> Result<(auth::AuthSession, Sheet, String), String> {
-    let character = match cloud::load_character(&session).await? {
-        Some(character) => character,
-        None => {
-            let default_sheet = Sheet::default();
-            let data = serde_json::to_value(&default_sheet)
-                .map_err(|e| e.to_string())?;
+) -> Result<(auth::AuthSession, Sheet, String, Vec<(cloud::CloudCharacter, Option<String>)>), String> {
+    let mut characters = cloud::list_own_characters(&session).await?;
 
-            cloud::create_character(
-                &session,
-                &default_sheet.name,
-                data,
-            )
-            .await?
-        }
-    };
+    if characters.is_empty() {
+        let default_sheet = Sheet::default();
+        let data = serde_json::to_value(&default_sheet).map_err(|e| e.to_string())?;
+        let created = cloud::create_character(&session, &default_sheet.name, data).await?;
+        characters.push(created);
+    }
+
+    let preferred_id = load_active_character_id(&session.user.id);
+    let character = preferred_id
+        .as_ref()
+        .and_then(|id| characters.iter().find(|character| &character.id == id))
+        .cloned()
+        .unwrap_or_else(|| characters[0].clone());
+
+    save_active_character_id(&session.user.id, &character.id);
 
     let stored_portrait_path = character.portrait_path.clone();
-    let mut sheet = serde_json::from_value::<Sheet>(character.sheet_data)
+    let mut sheet = serde_json::from_value::<Sheet>(character.sheet_data.clone())
         .unwrap_or_default();
     if sheet.conditions.is_empty() {
         sheet.conditions = default_conditions();
@@ -308,7 +310,8 @@ async fn prepare_account(
         sheet.portrait_path = stored_portrait_path;
     }
 
-    Ok((session, sheet, character.id))
+    let player_characters = sign_player_character_portraits(&session, characters).await;
+    Ok((session, sheet, character.id, player_characters))
 }
 
 fn save_sheet(sheet: &Sheet) {
@@ -317,6 +320,21 @@ fn save_sheet(sheet: &Sheet) {
         serde_json::to_string(sheet),
     ) {
         let _ = storage.set_item("etheris-sheet-v1", &json);
+    }
+}
+
+fn active_character_storage_key(user_id: &str) -> String {
+    format!("samsara-active-character-{}", user_id)
+}
+
+fn load_active_character_id(user_id: &str) -> Option<String> {
+    let storage = web_sys::window()?.local_storage().ok()??;
+    storage.get_item(&active_character_storage_key(user_id)).ok().flatten()
+}
+
+fn save_active_character_id(user_id: &str, character_id: &str) {
+    if let Some(storage) = web_sys::window().and_then(|window| window.local_storage().ok().flatten()) {
+        let _ = storage.set_item(&active_character_storage_key(user_id), character_id);
     }
 }
 
@@ -407,6 +425,30 @@ async fn sign_portrait_paths_concurrently(
         }
     }
     Ok(results)
+}
+
+async fn sign_player_character_portraits(
+    session: &auth::AuthSession,
+    characters: Vec<cloud::CloudCharacter>,
+) -> Vec<(cloud::CloudCharacter, Option<String>)> {
+    let paths = characters.iter()
+        .filter_map(|character| character.portrait_path.clone())
+        .collect::<Vec<_>>();
+    let signed = sign_portrait_paths_concurrently(session, paths).await.unwrap_or_default();
+    let mut signed_index = 0usize;
+
+    characters.into_iter().map(|character| {
+        let portrait_url = if character.portrait_path.is_some() {
+            let url = signed.get(signed_index)
+                .and_then(|result| result.as_ref().ok())
+                .cloned();
+            signed_index += 1;
+            url
+        } else {
+            None
+        };
+        (character, portrait_url)
+    }).collect()
 }
 
 fn load_color_theme(character_id: &str) -> String {
@@ -730,14 +772,16 @@ fn SheetApp(
     initial_sheet: Sheet,
     session: auth::AuthSession,
     character_id: String,
+    initial_player_characters: Vec<(cloud::CloudCharacter, Option<String>)>,
     on_logout: Callback<()>,
 ) -> impl IntoView {
     let initial_portrait_path = initial_sheet.portrait_path.clone();
     let initial_critical_portrait_path = initial_sheet.critical_portrait_path.clone();
-    let own_sheet = StoredValue::new(initial_sheet.clone());
-    let own_character_id = StoredValue::new(character_id.clone());
-    let own_portrait_path = StoredValue::new(initial_portrait_path.clone());
-    let own_critical_portrait_path = StoredValue::new(initial_critical_portrait_path.clone());
+    let own_sheet = RwSignal::new(initial_sheet.clone());
+    let own_character_id = RwSignal::new(character_id.clone());
+    let own_portrait_path = RwSignal::new(initial_portrait_path.clone());
+    let own_critical_portrait_path = RwSignal::new(initial_critical_portrait_path.clone());
+    let player_characters = RwSignal::new(initial_player_characters);
     let sheet = RwSignal::new(initial_sheet);
     // Handles Copy evitam que closures internas do view! movam dados não-Copy.
     let session = RwSignal::new(session);
@@ -875,7 +919,7 @@ fn SheetApp(
         }
     });
 
-    if let Some(path) = own_portrait_path.clone().get_value() {
+    if let Some(path) = own_portrait_path.get_untracked() {
         let current_session = session.get();
         spawn_local(async move {
             match cloud::portrait_signed_url(&current_session, &path).await {
@@ -884,7 +928,7 @@ fn SheetApp(
             }
         });
     }
-    if let Some(path) = own_critical_portrait_path.clone().get_value() {
+    if let Some(path) = own_critical_portrait_path.get_untracked() {
         let current_session = session.get();
         spawn_local(async move {
             match cloud::portrait_signed_url(&current_session, &path).await {
@@ -1307,11 +1351,12 @@ fn SheetApp(
 
     let restore_own_sheet = move || {
         if viewing_as_master.get_untracked() {
-            sheet.set(own_sheet.clone().get_value());
-            character_id.set(own_character_id.clone().get_value());
+            let restored_sheet = own_sheet.get_untracked();
+            sheet.set(restored_sheet);
+            character_id.set(own_character_id.get_untracked());
             portrait_url.set(None);
             critical_portrait_url.set(None);
-            if let Some(path) = own_portrait_path.get_value() {
+            if let Some(path) = own_portrait_path.get_untracked() {
                 let current_session = session.get();
                 spawn_local(async move {
                     if let Ok(url) = cloud::portrait_signed_url(&current_session, &path).await {
@@ -1319,7 +1364,7 @@ fn SheetApp(
                     }
                 });
             }
-            if let Some(path) = own_critical_portrait_path.get_value() {
+            if let Some(path) = own_critical_portrait_path.get_untracked() {
                 let current_session = session.get();
                 spawn_local(async move {
                     if let Ok(url) = cloud::portrait_signed_url(&current_session, &path).await {
@@ -1329,6 +1374,232 @@ fn SheetApp(
             }
         }
         viewing_as_master.set(false);
+    };
+
+    let switch_player_character: Rc<dyn Fn(cloud::CloudCharacter)> = {
+        let sheet_signal = sheet.clone();
+        let session_signal = session.clone();
+        let character_id_signal = character_id.clone();
+        let save_status_signal = save_status.clone();
+        let saving_signal = saving.clone();
+        let player_characters_signal = player_characters.clone();
+        let own_sheet_signal = own_sheet.clone();
+        let own_character_id_signal = own_character_id.clone();
+        let own_portrait_path_signal = own_portrait_path.clone();
+        let own_critical_portrait_path_signal = own_critical_portrait_path.clone();
+        let portrait_url_signal = portrait_url.clone();
+        let critical_portrait_url_signal = critical_portrait_url.clone();
+        let selected_theme_signal = selected_theme.clone();
+        let resource_editing_signal = resource_editing.clone();
+        let skill_form_open_signal = skill_form_open.clone();
+        let tab_signal = tab.clone();
+
+        Rc::new(move |target: cloud::CloudCharacter| {
+            let current_id = character_id_signal.get_untracked();
+            if target.id == current_id {
+                tab_signal.set(0);
+                return;
+            }
+            if saving_signal.get_untracked() || viewing_as_master.get_untracked() {
+                return;
+            }
+
+            let current_sheet = sheet_signal.get_untracked();
+            let current_data = match serde_json::to_value(&current_sheet) {
+                Ok(data) => data,
+                Err(error) => {
+                    save_status_signal.set(format!("Não foi possível preparar a ficha atual: {}", error));
+                    return;
+                }
+            };
+            let current_name = current_sheet.name.clone();
+            let current_portrait_url = portrait_url_signal.get_untracked();
+            let current_session = session_signal.get_untracked();
+            let user_id = current_session.user.id.clone();
+
+            saving_signal.set(true);
+            save_status_signal.set("Salvando a ficha atual antes da troca...".to_string());
+
+            spawn_local(async move {
+                let result = cloud::update_character(
+                    &current_session,
+                    &current_id,
+                    &current_name,
+                    current_sheet.portrait_path.as_deref(),
+                    current_data.clone(),
+                ).await;
+
+                match result {
+                    Ok(()) => {
+                        player_characters_signal.update(|items| {
+                            if let Some((stored, thumbnail)) = items.iter_mut()
+                                .find(|(stored, _)| stored.id == current_id)
+                            {
+                                stored.name = current_name.clone();
+                                stored.sheet_data = current_data.clone();
+                                stored.portrait_path = current_sheet.portrait_path.clone();
+                                *thumbnail = current_portrait_url.clone();
+                            }
+                        });
+
+                        let mut loaded = serde_json::from_value::<Sheet>(target.sheet_data.clone())
+                            .unwrap_or_default();
+                        if loaded.conditions.is_empty() {
+                            loaded.conditions = default_conditions();
+                        }
+                        if loaded.portrait_path.is_none() {
+                            loaded.portrait_path = target.portrait_path.clone();
+                        }
+                        let normal_path = loaded.portrait_path.clone();
+                        let critical_path = loaded.critical_portrait_path.clone();
+                        let loaded_name = loaded.name.clone();
+
+                        sheet_signal.set(loaded.clone());
+                        character_id_signal.set(target.id.clone());
+                        own_sheet_signal.set(loaded);
+                        own_character_id_signal.set(target.id.clone());
+                        own_portrait_path_signal.set(normal_path.clone());
+                        own_critical_portrait_path_signal.set(critical_path.clone());
+                        store_active_character_id(&user_id, &target.id);
+
+                        portrait_url_signal.set(None);
+                        critical_portrait_url_signal.set(None);
+                        if let Some(path) = normal_path {
+                            let portrait_session = current_session.clone();
+                            let portrait_signal = portrait_url_signal.clone();
+                            spawn_local(async move {
+                                if let Ok(url) = cloud::portrait_signed_url(&portrait_session, &path).await {
+                                    portrait_signal.set(Some(url));
+                                }
+                            });
+                        }
+                        if let Some(path) = critical_path {
+                            let portrait_session = current_session.clone();
+                            let portrait_signal = critical_portrait_url_signal.clone();
+                            spawn_local(async move {
+                                if let Ok(url) = cloud::portrait_signed_url(&portrait_session, &path).await {
+                                    portrait_signal.set(Some(url));
+                                }
+                            });
+                        }
+
+                        selected_theme_signal.set(load_color_theme(&target.id));
+                        resource_editing_signal.set(false);
+                        skill_form_open_signal.set(false);
+                        tab_signal.set(0);
+                        save_status_signal.set(format!("Ficha \"{}\" selecionada.", loaded_name));
+                    }
+                    Err(error) => {
+                        save_status_signal.set(format!("Não foi possível trocar de ficha porque a ficha atual não foi salva: {}", error));
+                    }
+                }
+                saving_signal.set(false);
+            });
+        })
+    };
+
+    let create_player_character: Rc<dyn Fn()> = {
+        let sheet_signal = sheet.clone();
+        let session_signal = session.clone();
+        let character_id_signal = character_id.clone();
+        let save_status_signal = save_status.clone();
+        let saving_signal = saving.clone();
+        let player_characters_signal = player_characters.clone();
+        let own_sheet_signal = own_sheet.clone();
+        let own_character_id_signal = own_character_id.clone();
+        let own_portrait_path_signal = own_portrait_path.clone();
+        let own_critical_portrait_path_signal = own_critical_portrait_path.clone();
+        let portrait_url_signal = portrait_url.clone();
+        let critical_portrait_url_signal = critical_portrait_url.clone();
+        let selected_theme_signal = selected_theme.clone();
+        let resource_editing_signal = resource_editing.clone();
+        let skill_form_open_signal = skill_form_open.clone();
+        let tab_signal = tab.clone();
+
+        Rc::new(move || {
+            if saving_signal.get_untracked() || viewing_as_master.get_untracked() {
+                return;
+            }
+
+            let current_id = character_id_signal.get_untracked();
+            let current_sheet = sheet_signal.get_untracked();
+            let current_data = match serde_json::to_value(&current_sheet) {
+                Ok(data) => data,
+                Err(error) => {
+                    save_status_signal.set(format!("Não foi possível preparar a ficha atual: {}", error));
+                    return;
+                }
+            };
+            let current_name = current_sheet.name.clone();
+            let current_portrait_url = portrait_url_signal.get_untracked();
+            let current_session = session_signal.get_untracked();
+            let user_id = current_session.user.id.clone();
+            let new_sheet = Sheet::default();
+            let new_data = match serde_json::to_value(&new_sheet) {
+                Ok(data) => data,
+                Err(error) => {
+                    save_status_signal.set(format!("Não foi possível preparar a nova ficha: {}", error));
+                    return;
+                }
+            };
+
+            saving_signal.set(true);
+            save_status_signal.set("Salvando a ficha atual e criando outra...".to_string());
+
+            spawn_local(async move {
+                let save_result = cloud::update_character(
+                    &current_session,
+                    &current_id,
+                    &current_name,
+                    current_sheet.portrait_path.as_deref(),
+                    current_data.clone(),
+                ).await;
+
+                match save_result {
+                    Ok(()) => {
+                        player_characters_signal.update(|items| {
+                            if let Some((stored, thumbnail)) = items.iter_mut()
+                                .find(|(stored, _)| stored.id == current_id)
+                            {
+                                stored.name = current_name.clone();
+                                stored.sheet_data = current_data.clone();
+                                stored.portrait_path = current_sheet.portrait_path.clone();
+                                *thumbnail = current_portrait_url.clone();
+                            }
+                        });
+
+                        match cloud::create_character(&current_session, &new_sheet.name, new_data).await {
+                            Ok(created) => {
+                                let new_id = created.id.clone();
+                                player_characters_signal.update(|items| items.push((created, None)));
+                                sheet_signal.set(new_sheet.clone());
+                                character_id_signal.set(new_id.clone());
+                                own_sheet_signal.set(new_sheet.clone());
+                                own_character_id_signal.set(new_id.clone());
+                                own_portrait_path_signal.set(None);
+                                own_critical_portrait_path_signal.set(None);
+                                store_active_character_id(&user_id, &new_id);
+
+                                portrait_url_signal.set(None);
+                                critical_portrait_url_signal.set(None);
+                                selected_theme_signal.set(load_color_theme(&new_id));
+                                resource_editing_signal.set(false);
+                                skill_form_open_signal.set(false);
+                                tab_signal.set(0);
+                                save_status_signal.set("Nova ficha criada. Personalize o personagem e salve suas alterações.".to_string());
+                            }
+                            Err(error) => {
+                                save_status_signal.set(format!("A ficha atual foi salva, mas não foi possível criar outra: {}", error));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        save_status_signal.set(format!("Não foi possível criar outra ficha porque a ficha atual não foi salva: {}", error));
+                    }
+                }
+                saving_signal.set(false);
+            });
+        })
     };
 
     // Os jogadores consultam o estado compartilhado periodicamente para receber o aviso.
@@ -1453,7 +1724,7 @@ fn SheetApp(
         if !poll_player_sheet_busy.replace(true) {
             let polling_signal = poll_player_sheet_busy.clone();
             spawn_local(async move {
-                if let Ok(Some(latest_character)) = cloud::load_character(&sheet_session).await {
+                if let Ok(Some(latest_character)) = cloud::load_character_by_id(&sheet_session, &sheet_character_id).await {
                     if latest_character.id == sheet_character_id {
                         if let Ok(remote_sheet) = serde_json::from_value::<Sheet>(latest_character.sheet_data) {
                             let current_sheet = sheet_signal.get_untracked();
@@ -2479,6 +2750,11 @@ fn SheetApp(
                         on:click=move |_| {
                             if !master_mode.get() {
                                 restore_own_sheet();
+                                let active_sheet = sheet.get_untracked();
+                                own_sheet.set(active_sheet.clone());
+                                own_character_id.set(character_id.get_untracked());
+                                own_portrait_path.set(active_sheet.portrait_path.clone());
+                                own_critical_portrait_path.set(active_sheet.critical_portrait_path.clone());
                                 master_mode.set(true);
                                 resource_editing.set(false);
                                 tab.set(3);
@@ -2525,6 +2801,9 @@ fn SheetApp(
                     <button class:active=move || tab.get() == 0 on:click=move |_| tab.set(0)>"Personagem"</button>
                     <button class:active=move || tab.get() == 1 on:click=move |_| tab.set(1)>"Habilidades"</button>
                     <button class:active=move || tab.get() == 2 on:click=move |_| tab.set(2)>"Inventário"</button>
+                    <Show when=move || !viewing_as_master.get()>
+                        <button class:active=move || tab.get() == 3 on:click=move |_| tab.set(3)>"Fichas"</button>
+                    </Show>
                 </Show>
                 <Show when=move || master_mode.get()>
                     <button class:active=move || tab.get() == 3 on:click=move |_| { tab.set(3); load_master_roster(); }>"Mestre"</button>
@@ -3610,6 +3889,72 @@ fn SheetApp(
 
                 </Show>
 
+                <Show when=move || tab.get() == 3 && !master_mode.get() && !viewing_as_master.get()>
+                    <section class="player-sheets-panel">
+                        <div class="player-sheets-heading">
+                            <div>
+                                <h2>"Fichas"</h2>
+                                <p>"Escolha um personagem ou crie uma nova ficha para esta conta."</p>
+                            </div>
+                            <button
+                                type="button"
+                                class="player-sheet-create"
+                                disabled=move || saving.get()
+                                on:click=move |_| create_player_character()
+                            >
+                                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                                    <path d="M12 5v14M5 12h14"/>
+                                </svg>
+                                "Criar nova ficha"
+                            </button>
+                        </div>
+                        <div class="player-sheet-list">
+                            {move || {
+                                player_characters.get().into_iter().map(|(character, portrait)| {
+                                    let target = character.clone();
+                                    let card_id = character.id.clone();
+                                    let active_badge_id = card_id.clone();
+                                    let switch_action = switch_player_character.clone();
+                                    let portrait_view = if let Some(url) = portrait {
+                                        view! { <img src=url alt="Retrato do personagem"/> }.into_any()
+                                    } else {
+                                        view! {
+                                            <div class="player-sheet-no-portrait">
+                                                <svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <circle cx="12" cy="8" r="3.5"/>
+                                                    <path d="M5 20c.7-3.3 3.3-5 7-5s6.3 1.7 7 5"/>
+                                                </svg>
+                                            </div>
+                                        }.into_any()
+                                    };
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class="player-sheet-card"
+                                            class:active=move || character_id.get() == card_id
+                                            disabled=move || saving.get()
+                                            on:click=move |_| switch_action(target.clone())
+                                        >
+                                            <div class="player-sheet-portrait">{portrait_view}</div>
+                                            <div class="player-sheet-info">
+                                                <h3>{character.name.clone()}</h3>
+                                                <p>"Ficha vinculada a esta conta"</p>
+                                            </div>
+                                            <Show when=move || character_id.get() == active_badge_id>
+                                                <span class="player-sheet-current">"Em uso"</span>
+                                            </Show>
+                                            <svg class="player-sheet-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="m9 18 6-6-6-6"/>
+                                            </svg>
+                                        </button>
+                                    }
+                                }).collect_view()
+                            }}
+                        </div>
+                        <p class="player-sheets-hint">"Ao trocar de personagem, as alterações da ficha atual são salvas automaticamente."</p>
+                    </section>
+                </Show>
+
                 <Show when=move || tab.get() == 1 && !master_mode.get()>
                     <h2>"Habilidades"</h2>
                     <div class="skill-field">
@@ -3850,7 +4195,7 @@ fn SheetApp(
 
 #[component]
 fn App() -> impl IntoView {
-    let account = RwSignal::new(None::<(auth::AuthSession, Sheet, String)>);
+    let account = RwSignal::new(None::<(auth::AuthSession, Sheet, String, Vec<(cloud::CloudCharacter, Option<String>)>)>);
     let loading = RwSignal::new(true);
     let busy = RwSignal::new(false);
     let register_mode = RwSignal::new(false);
@@ -3910,8 +4255,8 @@ fn App() -> impl IntoView {
             fallback=|| view! { <main class="auth-screen"><p>"Carregando..."</p></main> }
         >
             {move || match account.get() {
-                Some((session, initial_sheet, character_id)) => view! {
-                    <SheetApp initial_sheet=initial_sheet session=session character_id=character_id on_logout=logout />
+                Some((session, initial_sheet, character_id, initial_player_characters)) => view! {
+                    <SheetApp initial_sheet=initial_sheet session=session character_id=character_id initial_player_characters=initial_player_characters on_logout=logout />
                 }.into_any(),
                 None => view! {
                     <main class="auth-screen">

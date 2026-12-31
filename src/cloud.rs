@@ -343,21 +343,19 @@ mod tests {
     }
 }
 
-pub async fn load_character(
+pub async fn list_own_characters(
     session: &AuthSession,
-) -> Result<Option<CloudCharacter>, String> {
+) -> Result<Vec<CloudCharacter>, String> {
     let url = format!(
-        "{}/rest/v1/characters?select=id,name,sheet_data,portrait_path&user_id=eq.{}&campaign_id=is.null&order=created_at.asc&limit=1",
+        "{}/rest/v1/characters?select=id,name,sheet_data,portrait_path,user_id&user_id=eq.{}&campaign_id=is.null&order=created_at.asc",
         SUPABASE_URL,
         session.user.id
     );
 
     let response = Request::get(&url)
         .header("apikey", SUPABASE_KEY)
-        .header(
-            "Authorization",
-            &format!("Bearer {}", session.access_token),
-        )
+        .header("Authorization", &format!("Bearer {}", session.access_token))
+        .header("Cache-Control", "no-cache")
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -365,18 +363,42 @@ pub async fn load_character(
     if !response.ok() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "Erro ao carregar ficha ({}): {}",
-            status, body
-        ));
+        return Err(format!("Erro ao listar suas fichas ({}): {}", status, body));
     }
 
-    let characters: Vec<CloudCharacter> = response
-        .json()
+    response.json().await.map_err(|e| e.to_string())
+}
+
+pub async fn load_character_by_id(
+    session: &AuthSession,
+    character_id: &str,
+) -> Result<Option<CloudCharacter>, String> {
+    let url = format!(
+        "{}/rest/v1/characters?select=id,name,sheet_data,portrait_path,user_id&id=eq.{}&user_id=eq.{}&campaign_id=is.null&limit=1",
+        SUPABASE_URL,
+        character_id,
+        session.user.id
+    );
+
+    let response = Request::get(&url)
+        .header("apikey", SUPABASE_KEY)
+        .header("Authorization", &format!("Bearer {}", session.access_token))
+        .header("Cache-Control", "no-cache")
+        .send()
         .await
         .map_err(|e| e.to_string())?;
 
-    Ok(characters.into_iter().next())
+    if !response.ok() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        return Err(format!("Erro ao carregar ficha ({}): {}", status, body));
+    }
+
+    let mut characters: Vec<CloudCharacter> = response
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(characters.pop())
 }
 
 pub async fn create_character(
