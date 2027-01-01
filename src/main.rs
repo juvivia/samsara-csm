@@ -89,8 +89,8 @@ impl Default for Sheet {
 }
 
 fn default_temperature() -> i32 { 20 }
-fn effective_temperature(sheet: &Sheet) -> i32 {
-    sheet.temperature - (sheet.stats[1] * 3) + (sheet.stats[2] * 3)
+fn current_temperature(sheet: &Sheet) -> i32 {
+    sheet.temperature
 }
 fn default_survival_state() -> String { "Normal".into() }
 
@@ -3814,7 +3814,7 @@ fn SheetApp(
                                     <div
                                         class=move || {
                                             let current_sheet = sheet.get();
-                                            let temperature = effective_temperature(&current_sheet);
+                                            let temperature = current_temperature(&current_sheet);
                                             if temperature < 10 {
                                                 "survival-player-value survival-temperature-value survival-cold"
                                             } else if temperature > 35 {
@@ -3831,7 +3831,7 @@ fn SheetApp(
                                             </svg>
                                         </span>
                                         <span class="survival-player-label">"Temperatura"</span>
-                                        <strong>{move || { let current_sheet = sheet.get(); format!("{} °C", effective_temperature(&current_sheet)) }}</strong>
+                                        <strong>{move || { let current_sheet = sheet.get(); format!("{} °C", current_temperature(&current_sheet)) }}</strong>
                                     </div>
                                     <div class="survival-player-value">
                                         <span class="survival-player-icon" aria-hidden="true">
