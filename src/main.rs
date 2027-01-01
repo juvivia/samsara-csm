@@ -3652,6 +3652,9 @@ fn SheetApp(
                                     <option value="Magus" selected=move || sheet.get().class_name == "Magus">"Magus"</option>
                                     <option value="Cozinheiro" selected=move || sheet.get().class_name == "Cozinheiro">"Cozinheiro"</option>
                                     <option value="Rushdown" selected=move || sheet.get().class_name == "Rushdown">"Rushdown"</option>
+                                    <option value="Sobrevivente" selected=move || sheet.get().class_name == "Sobrevivente">"Sobrevivente"</option>
+                                    <option value="Artista" selected=move || sheet.get().class_name == "Artista">"Artista"</option>
+                                    <option value="Adaptado" selected=move || sheet.get().class_name == "Adaptado">"Adaptado"</option>
                                 </select>
                             </label>
                         </div>
