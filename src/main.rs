@@ -1030,6 +1030,46 @@ fn SheetApp(
                             Vec::new()
                         }
                     };
+                    let universal_temperature = characters.first()
+                        .and_then(|character| character.sheet_data.get("temperature"))
+                        .and_then(serde_json::Value::as_i64)
+                        .unwrap_or(20)
+                        .clamp(-30, 50) as i32;
+                    master_temperature.set(universal_temperature);
+
+                    let mut characters = characters;
+                    let mut temperature_updates = Vec::new();
+                    for character in &mut characters {
+                        let stored_temperature = character.sheet_data.get("temperature")
+                            .and_then(serde_json::Value::as_i64)
+                            .unwrap_or(20) as i32;
+                        if stored_temperature != universal_temperature {
+                            if let Some(object) = character.sheet_data.as_object_mut() {
+                                object.insert("temperature".into(), serde_json::json!(universal_temperature));
+                                temperature_updates.push(character.clone());
+                            }
+                        }
+                    }
+                    if !temperature_updates.is_empty() {
+                        match update_master_characters_concurrently(&current_session, temperature_updates).await {
+                            Ok(results) => {
+                                for (character, result) in results {
+                                    if let Err(error) = result {
+                                        loading_errors.push(format!(
+                                            "Não foi possível sincronizar a temperatura de {}: {}",
+                                            character.name,
+                                            error
+                                        ));
+                                    }
+                                }
+                            }
+                            Err(error) => loading_errors.push(format!(
+                                "Não foi possível sincronizar a temperatura universal: {}",
+                                error
+                            )),
+                        }
+                    }
+
                     let mut character_portrait_paths = Vec::with_capacity(characters.len());
                     for mut character in characters {
                         // Limpeza pontual: remove a condição antiga "cagada" da ficha Aniez.
@@ -1125,10 +1165,6 @@ fn SheetApp(
                         library_signal.set(library);
                     }
                     last_refreshed.set(js_sys::Date::now());
-                    if let Some((first, _)) = cards.first() {
-                        master_temperature.set(first.sheet_data.get("temperature")
-                            .and_then(serde_json::Value::as_i64).unwrap_or(20) as i32);
-                    }
                     master_profiles.set(profiles);
                     master_characters.set(cards);
                 }
@@ -1194,6 +1230,9 @@ fn SheetApp(
 
     let save_roster_temperature = move |value: i32| {
         master_temperature.set(value);
+        if viewing_as_master.get_untracked() {
+            sheet.update(|current_sheet| current_sheet.temperature = value);
+        }
         let targets = master_characters.get_untracked().into_iter().map(|(mut character, portrait)| {
             if let Some(object) = character.sheet_data.as_object_mut() {
                 object.insert("temperature".into(), serde_json::json!(value));
@@ -3860,7 +3899,7 @@ fn SheetApp(
                             <div class="survival-temperature">
                                 <div class="survival-field-heading">
                                     <label>"Temperatura"</label>
-                                    <strong>{move || format!("{} °C", sheet.get().temperature)}</strong>
+                                    <strong>{move || format!("{} °C", master_temperature.get())}</strong>
                                 </div>
                                 <input
                                     class="survival-temperature-slider"
@@ -3869,10 +3908,17 @@ fn SheetApp(
                                     max="50"
                                     step="1"
                                     aria-label="Temperatura em graus Celsius"
-                                    prop:value=move || sheet.get().temperature.to_string()
+                                    prop:value=move || master_temperature.get().to_string()
                                     on:input=move |ev| {
                                         if let Ok(value) = event_target_value(&ev).parse::<i32>() {
-                                            sheet.update(|s| s.temperature = value.clamp(-30, 50));
+                                            let value = value.clamp(-30, 50);
+                                            master_temperature.set(value);
+                                            sheet.update(|s| s.temperature = value);
+                                        }
+                                    }
+                                    on:change=move |ev| {
+                                        if let Ok(value) = event_target_value(&ev).parse::<i32>() {
+                                            save_roster_temperature(value.clamp(-30, 50));
                                         }
                                     }
                                 />
