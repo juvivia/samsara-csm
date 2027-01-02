@@ -638,6 +638,3 @@ pub async fn portrait_signed_url(
     )
     .await
 }
-
-
-}
