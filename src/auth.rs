@@ -1,11 +1,31 @@
 use gloo_net::http::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::future::Future;
+use futures_util::{future::{select, Either}, pin_mut};
+use gloo_timers::future::TimeoutFuture;
 use web_sys::window;
 
 const SUPABASE_URL: &str = env!("SUPABASE_URL");
 const SUPABASE_KEY: &str = env!("SUPABASE_ANON_KEY");
 const SESSION_KEY: &str = "samsara-session";
+const REQUEST_TIMEOUT_MS: u32 = 15_000;
+
+/// Evita que uma requisição de rede deixe a inicialização aguardando para sempre.
+pub async fn with_timeout<T, F>(future: F, operation: &str) -> Result<T, String>
+where
+    F: Future<Output = Result<T, String>>,
+{
+    let timeout = TimeoutFuture::new(REQUEST_TIMEOUT_MS);
+    pin_mut!(future, timeout);
+    match select(future, timeout).await {
+        Either::Left((result, _)) => result,
+        Either::Right((_, _)) => Err(format!(
+            "A conexão demorou demais durante {}. Verifique sua internet e tente novamente.",
+            operation
+        )),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthUser {
@@ -189,22 +209,27 @@ pub async fn refresh_session() -> Result<AuthSession, String> {
         "refresh_token": old_session.refresh_token
     });
 
-    let response = Request::post(&format!(
-        "{}/auth/v1/token?grant_type=refresh_token",
-        SUPABASE_URL
-    ))
-    .header("apikey", SUPABASE_KEY)
-    .header("Content-Type", "application/json")
-    .json(&body)
-    .map_err(|e| e.to_string())?
-    .send()
-    .await
-    .map_err(|e| e.to_string())?;
+    let response = with_timeout(
+        async {
+            Request::post(&format!(
+                "{}/auth/v1/token?grant_type=refresh_token",
+                SUPABASE_URL
+            ))
+            .header("apikey", SUPABASE_KEY)
+            .header("Content-Type", "application/json")
+            .json(&body)
+            .map_err(|e| e.to_string())?
+            .send()
+            .await
+            .map_err(|e| e.to_string())
+        },
+        "renovar a sessão",
+    ).await?;
 
     if !response.ok() {
-        let error = response_error(response).await;
-        let _ = clear_session();
-        return Err(error);
+        // Erros transitórios (rede, 5xx, rate limit) não podem apagar o refresh token.
+        // A sessão será mantida para que o fluxo de recuperação possa tentar novamente.
+        return Err(response_error(response).await);
     }
 
     let session: AuthSession = response

@@ -4,6 +4,7 @@ use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
 use js_sys::{Array, Promise};
+use gloo_timers::future::TimeoutFuture;
 
 mod inventory;
 mod auth;
@@ -1883,9 +1884,11 @@ fn SheetApp(
         let status_signal = save_status;
         let busy_signal = refresh_busy.clone();
         spawn_local(async move {
+            // Uma falha momentânea não encerra a sessão. Mantemos o token anterior
+            // e tentamos novamente no próximo ciclo/retorno ao primeiro plano.
             match auth::refresh_session().await {
                 Ok(refreshed_session) => session_signal.set(refreshed_session),
-                Err(error) => status_signal.set(format!("Não foi possível renovar a sessão: {}", error)),
+                Err(error) => status_signal.set(format!("A sessão será renovada novamente quando a conexão voltar: {}", error)),
             }
             busy_signal.set(false);
         });
@@ -1897,10 +1900,24 @@ fn SheetApp(
             SESSION_REFRESH_INTERVAL_MS,
         ).ok()
     });
+    let refresh_document = refresh_window.as_ref().and_then(|window| window.document());
+    let _ = refresh_document.as_ref().map(|document| {
+        document.add_event_listener_with_callback(
+            "visibilitychange",
+            refresh_callback.as_ref().unchecked_ref(),
+        )
+    });
     if let Some(interval) = refresh_interval {
+        let document = refresh_document.clone();
         on_cleanup(move || {
             if let Some(window) = web_sys::window() {
                 window.clear_interval_with_handle(interval);
+            }
+            if let Some(document) = document {
+                let _ = document.remove_event_listener_with_callback(
+                    "visibilitychange",
+                    refresh_callback.as_ref().unchecked_ref(),
+                );
             }
         });
     }
@@ -4393,12 +4410,34 @@ fn App() -> impl IntoView {
     Effect::new(move |_| {
         spawn_local(async move {
             if auth::load_session().is_some() {
-                match auth::refresh_session().await {
-                    Ok(session) => match prepare_account(session).await {
-                        Ok(data) => account.set(Some(data)),
-                        Err(error) => error_message.set(error),
-                    },
-                    Err(error) => error_message.set(error),
+                let mut last_error = String::new();
+                let mut recovered = false;
+                // Mobile browsers can resume while the network is still reconnecting.
+                // Retry the complete startup sequence instead of leaving a half-loaded app.
+                for attempt in 0..3 {
+                    let result = async {
+                        let session = auth::refresh_session().await?;
+                        prepare_account(session).await
+                    }.await;
+                    match result {
+                        Ok(data) => {
+                            account.set(Some(data));
+                            recovered = true;
+                            break;
+                        }
+                        Err(error) => {
+                            last_error = error;
+                            if attempt < 2 {
+                                TimeoutFuture::new(900 * (attempt + 1)).await;
+                            }
+                        }
+                    }
+                }
+                if !recovered {
+                    error_message.set(format!(
+                        "Não foi possível recuperar sua sessão após algumas tentativas. Sua sessão foi preservada; atualize a página ou tente novamente. Detalhes: {}",
+                        last_error
+                    ));
                 }
             }
             loading.set(false);

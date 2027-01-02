@@ -386,13 +386,14 @@ pub async fn list_own_characters(
         session.user.id
     );
 
-    let response = Request::get(&url)
+    let response = auth::with_timeout(
+        async { Request::get(&url)
         .header("apikey", SUPABASE_KEY)
         .header("Authorization", &format!("Bearer {}", session.access_token))
         .header("Cache-Control", "no-cache")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+        .send().await.map_err(|e| e.to_string()) },
+        "carregar a lista de fichas",
+    ).await?;
 
     if !response.ok() {
         let status = response.status();
@@ -448,7 +449,8 @@ pub async fn create_character(
         "portrait_path": null
     });
 
-    let response = Request::post(
+    let response = auth::with_timeout(
+        async { Request::post(
         &format!("{}/rest/v1/characters", SUPABASE_URL)
     )
         .header("apikey", SUPABASE_KEY)
@@ -460,9 +462,9 @@ pub async fn create_character(
         .header("Prefer", "return=representation")
         .json(&body)
         .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+        .send().await.map_err(|e| e.to_string()) },
+        "criar uma ficha",
+    ).await?;
 
     if !response.ok() {
         let status = response.status();
@@ -589,15 +591,16 @@ pub async fn portrait_signed_url(
     let url = format!("{}/storage/v1/object/sign/{}/{}", SUPABASE_URL, PORTRAIT_BUCKET, path);
     let body = serde_json::json!({ "expiresIn": 604800 });
 
-    let response = Request::post(&url)
+    let response = auth::with_timeout(
+        async { Request::post(&url)
         .header("apikey", SUPABASE_KEY)
         .header("Authorization", &format!("Bearer {}", session.access_token))
         .header("Content-Type", "application/json")
         .json(&body)
         .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+        .send().await.map_err(|e| e.to_string()) },
+        "carregar os retratos",
+    ).await?;
 
     if !response.ok() {
         let status = response.status();
