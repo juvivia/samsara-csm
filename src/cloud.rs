@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use js_sys::Uint8Array;
 
-use crate::auth::AuthSession;
+use crate::auth::{self, AuthSession};
 
 const SUPABASE_URL: &str = env!("SUPABASE_URL");
 const SUPABASE_KEY: &str = env!("SUPABASE_ANON_KEY");
@@ -386,22 +386,27 @@ pub async fn list_own_characters(
         session.user.id
     );
 
-    let response = auth::with_timeout(
-        async { Request::get(&url)
-        .header("apikey", SUPABASE_KEY)
-        .header("Authorization", &format!("Bearer {}", session.access_token))
-        .header("Cache-Control", "no-cache")
-        .send().await.map_err(|e| e.to_string()) },
+    auth::with_timeout(
+        async {
+            let response = Request::get(&url)
+                .header("apikey", SUPABASE_KEY)
+                .header("Authorization", &format!("Bearer {}", session.access_token))
+                .header("Cache-Control", "no-cache")
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if !response.ok() {
+                let status = response.status();
+                let body = response.text().await.unwrap_or_default();
+                return Err(format!("Erro ao listar suas fichas ({}): {}", status, body));
+            }
+
+            response.json().await.map_err(|e| e.to_string())
+        },
         "carregar a lista de fichas",
-    ).await?;
-
-    if !response.ok() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Erro ao listar suas fichas ({}): {}", status, body));
-    }
-
-    response.json().await.map_err(|e| e.to_string())
+    )
+    .await
 }
 
 pub async fn load_character_by_id(
@@ -415,25 +420,31 @@ pub async fn load_character_by_id(
         session.user.id
     );
 
-    let response = Request::get(&url)
-        .header("apikey", SUPABASE_KEY)
-        .header("Authorization", &format!("Bearer {}", session.access_token))
-        .header("Cache-Control", "no-cache")
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    auth::with_timeout(
+        async {
+            let response = Request::get(&url)
+                .header("apikey", SUPABASE_KEY)
+                .header("Authorization", &format!("Bearer {}", session.access_token))
+                .header("Cache-Control", "no-cache")
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
 
-    if !response.ok() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Erro ao carregar ficha ({}): {}", status, body));
-    }
+            if !response.ok() {
+                let status = response.status();
+                let body = response.text().await.unwrap_or_default();
+                return Err(format!("Erro ao carregar ficha ({}): {}", status, body));
+            }
 
-    let mut characters: Vec<CloudCharacter> = response
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(characters.pop())
+            let mut characters: Vec<CloudCharacter> = response
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(characters.pop())
+        },
+        "carregar a ficha",
+    )
+    .await
 }
 
 pub async fn create_character(
@@ -449,40 +460,37 @@ pub async fn create_character(
         "portrait_path": null
     });
 
-    let response = auth::with_timeout(
-        async { Request::post(
-        &format!("{}/rest/v1/characters", SUPABASE_URL)
-    )
-        .header("apikey", SUPABASE_KEY)
-        .header(
-            "Authorization",
-            &format!("Bearer {}", session.access_token),
-        )
-        .header("Content-Type", "application/json")
-        .header("Prefer", "return=representation")
-        .json(&body)
-        .map_err(|e| e.to_string())?
-        .send().await.map_err(|e| e.to_string()) },
+    auth::with_timeout(
+        async {
+            let response = Request::post(&format!("{}/rest/v1/characters", SUPABASE_URL))
+                .header("apikey", SUPABASE_KEY)
+                .header("Authorization", &format!("Bearer {}", session.access_token))
+                .header("Content-Type", "application/json")
+                .header("Prefer", "return=representation")
+                .json(&body)
+                .map_err(|e| e.to_string())?
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if !response.ok() {
+                let status = response.status();
+                let body = response.text().await.unwrap_or_default();
+                return Err(format!("Erro ao criar ficha ({}): {}", status, body));
+            }
+
+            let mut characters: Vec<CloudCharacter> = response
+                .json()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            characters
+                .pop()
+                .ok_or_else(|| "O Supabase não retornou a ficha criada.".to_string())
+        },
         "criar uma ficha",
-    ).await?;
-
-    if !response.ok() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!(
-            "Erro ao criar ficha ({}): {}",
-            status, body
-        ));
-    }
-
-    let mut characters: Vec<CloudCharacter> = response
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    characters
-        .pop()
-        .ok_or_else(|| "O Supabase não retornou a ficha criada.".to_string())
+    )
+    .await
 }
 
 pub async fn update_character(
@@ -591,37 +599,45 @@ pub async fn portrait_signed_url(
     let url = format!("{}/storage/v1/object/sign/{}/{}", SUPABASE_URL, PORTRAIT_BUCKET, path);
     let body = serde_json::json!({ "expiresIn": 604800 });
 
-    let response = auth::with_timeout(
-        async { Request::post(&url)
-        .header("apikey", SUPABASE_KEY)
-        .header("Authorization", &format!("Bearer {}", session.access_token))
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .map_err(|e| e.to_string())?
-        .send().await.map_err(|e| e.to_string()) },
+    auth::with_timeout(
+        async {
+            let response = Request::post(&url)
+                .header("apikey", SUPABASE_KEY)
+                .header("Authorization", &format!("Bearer {}", session.access_token))
+                .header("Content-Type", "application/json")
+                .json(&body)
+                .map_err(|e| e.to_string())?
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if !response.ok() {
+                let status = response.status();
+                let body = response.text().await.unwrap_or_default();
+                return Err(format!("Erro ao gerar link do retrato ({}): {}", status, body));
+            }
+
+            let result: Value = response.json().await.map_err(|e| e.to_string())?;
+            let signed = result
+                .get("signedURL")
+                .or_else(|| result.get("signedUrl"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "O Supabase não retornou o link do retrato.".to_string())?;
+
+            if signed.starts_with("http://") || signed.starts_with("https://") {
+                Ok(signed.to_string())
+            } else if signed.starts_with("/storage/v1/") {
+                Ok(format!("{}{}", SUPABASE_URL, signed))
+            } else if signed.starts_with('/') {
+                Ok(format!("{}/storage/v1{}", SUPABASE_URL, signed))
+            } else {
+                Ok(format!("{}/storage/v1/{}", SUPABASE_URL, signed))
+            }
+        },
         "carregar os retratos",
-    ).await?;
+    )
+    .await
+}
 
-    if !response.ok() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(format!("Erro ao gerar link do retrato ({}): {}", status, body));
-    }
 
-    let result: Value = response.json().await.map_err(|e| e.to_string())?;
-    let signed = result
-        .get("signedURL")
-        .or_else(|| result.get("signedUrl"))
-        .and_then(Value::as_str)
-        .ok_or("O Supabase não retornou o link do retrato.")?;
-
-    if signed.starts_with("http://") || signed.starts_with("https://") {
-        Ok(signed.to_string())
-    } else if signed.starts_with("/storage/v1/") {
-        Ok(format!("{}{}", SUPABASE_URL, signed))
-    } else if signed.starts_with('/') {
-        Ok(format!("{}/storage/v1{}", SUPABASE_URL, signed))
-    } else {
-        Ok(format!("{}/storage/v1/{}", SUPABASE_URL, signed))
-    }
 }
