@@ -1907,28 +1907,42 @@ fn SheetApp(
         ).ok()
     });
     let refresh_document = refresh_window.as_ref().and_then(|window| window.document());
-    let _ = refresh_document.as_ref().map(|document| {
-        document.add_event_listener_with_callback(
-            "visibilitychange",
-            refresh_callback.as_ref().unchecked_ref(),
-        )
+    let refresh_listener_registered = refresh_document.as_ref().is_some_and(|document| {
+        document
+            .add_event_listener_with_callback(
+                "visibilitychange",
+                refresh_callback.as_ref().unchecked_ref(),
+            )
+            .is_ok()
     });
-    if let Some(interval) = refresh_interval {
+
+    if refresh_interval.is_some() || refresh_listener_registered {
         let document = refresh_document.clone();
-        let callback_for_cleanup = refresh_callback.clone();
+        // Clone apenas a referência JS da função; ScopedClosure não implementa Clone.
+        let callback_for_cleanup = refresh_callback
+            .as_ref()
+            .unchecked_ref::<js_sys::Function>()
+            .clone();
+
         on_cleanup(move || {
-            if let Some(window) = web_sys::window() {
-                window.clear_interval_with_handle(interval);
+            if let Some(interval) = refresh_interval {
+                if let Some(window) = web_sys::window() {
+                    window.clear_interval_with_handle(interval);
+                }
             }
-            if let Some(document) = document {
-                let _ = document.remove_event_listener_with_callback(
-                    "visibilitychange",
-                    callback_for_cleanup.as_ref().unchecked_ref(),
-                );
+
+            if refresh_listener_registered {
+                if let Some(document) = document {
+                    let _ = document.remove_event_listener_with_callback(
+                        "visibilitychange",
+                        &callback_for_cleanup,
+                    );
+                }
             }
         });
+        refresh_callback.forget();
     }
-    refresh_callback.forget();
+
 
     let skill_items = move || load_skill_items(&sheet.get().abilities);
 
