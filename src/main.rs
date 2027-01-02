@@ -1877,6 +1877,12 @@ fn SheetApp(
 
     let refresh_busy = Rc::new(Cell::new(false));
     let refresh_callback = Closure::wrap(Box::new(move || {
+        if web_sys::window()
+            .and_then(|window| window.document())
+            .is_some_and(|document| document.hidden())
+        {
+            return;
+        }
         if refresh_busy.replace(true) {
             return;
         }
@@ -1909,6 +1915,7 @@ fn SheetApp(
     });
     if let Some(interval) = refresh_interval {
         let document = refresh_document.clone();
+        let callback_for_cleanup = refresh_callback.clone();
         on_cleanup(move || {
             if let Some(window) = web_sys::window() {
                 window.clear_interval_with_handle(interval);
@@ -1916,7 +1923,7 @@ fn SheetApp(
             if let Some(document) = document {
                 let _ = document.remove_event_listener_with_callback(
                     "visibilitychange",
-                    refresh_callback.as_ref().unchecked_ref(),
+                    callback_for_cleanup.as_ref().unchecked_ref(),
                 );
             }
         });
