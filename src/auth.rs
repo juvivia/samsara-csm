@@ -209,9 +209,9 @@ pub async fn refresh_session() -> Result<AuthSession, String> {
         "refresh_token": old_session.refresh_token
     });
 
-    let response = with_timeout(
+    let session = with_timeout(
         async {
-            Request::post(&format!(
+            let response = Request::post(&format!(
                 "{}/auth/v1/token?grant_type=refresh_token",
                 SUPABASE_URL
             ))
@@ -221,21 +221,29 @@ pub async fn refresh_session() -> Result<AuthSession, String> {
             .map_err(|e| e.to_string())?
             .send()
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+
+            if !response.ok() {
+                let status = response.status();
+                let error = response_error(response).await;
+
+                // O Supabase retorna 400/401/403 quando o refresh token não é mais válido.
+                // Erros transitórios (timeout, rate limit ou falha 5xx) preservam a sessão.
+                if matches!(status, 400 | 401 | 403) {
+                    let _ = clear_session();
+                }
+
+                return Err(error);
+            }
+
+            response
+                .json::<AuthSession>()
+                .await
+                .map_err(|e| e.to_string())
         },
         "renovar a sessão",
-    ).await?;
-
-    if !response.ok() {
-        // Erros transitórios (rede, 5xx, rate limit) não podem apagar o refresh token.
-        // A sessão será mantida para que o fluxo de recuperação possa tentar novamente.
-        return Err(response_error(response).await);
-    }
-
-    let session: AuthSession = response
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    )
+    .await?;
 
     save_session(&session)?;
     Ok(session)
